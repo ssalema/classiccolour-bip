@@ -1,0 +1,123 @@
+import { http, unwrap } from './http';
+
+/** Drops empty params so the API receives only real filters. */
+const clean = (params = {}) =>
+  Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '' && v !== 'all'));
+
+/** A 2 MB image takes ~41s to upload on Slow 3G, so uploads get more than the 30s default. */
+const UPLOAD_TIMEOUT_MS = 120_000;
+
+/** Multipart POST of one file under `file`, reporting upload progress as 0-100. */
+const uploadFile = (url, file, onProgress) => {
+  const form = new FormData();
+  form.append('file', file);
+  return unwrap(
+    http.post(url, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: UPLOAD_TIMEOUT_MS,
+      onUploadProgress: (e) => e.total && onProgress?.(Math.round((e.loaded / e.total) * 100)),
+    }),
+  );
+};
+
+const get = (url, params) => unwrap(http.get(url, { params: clean(params) }));
+
+export const authApi = {
+  login: (body) => unwrap(http.post('/auth/login', body)),
+  logout: () => unwrap(http.post('/auth/logout')),
+  updateProfile: (body) => unwrap(http.patch('/auth/profile', body)),
+  changePassword: (body) => unwrap(http.patch('/auth/change-password', body)),
+  uploadAvatar: (file, onProgress) => uploadFile('/auth/avatar', file, onProgress),
+  removeAvatar: () => unwrap(http.delete('/auth/avatar')),
+};
+
+export const dashboardApi = {
+  billing: (range) => get('/dashboard/billing', range),
+  billingMonthly: (year) => get('/dashboard/billing/monthly', { year }),
+  billingYearly: () => get('/dashboard/billing/yearly'),
+  purchase: (range) => get('/dashboard/purchase', range),
+  purchaseMonthly: (year) => get('/dashboard/purchase/monthly', { year }),
+  purchaseYearly: () => get('/dashboard/purchase/yearly'),
+};
+
+export const billApi = {
+  list: (params) => get('/bills', params),
+  summary: (params) => get('/bills/summary', params),
+  get: (id) => get(`/bills/${id}`),
+  nextNumber: (date) => get('/bills/next-number', { date }),
+  deliveryPersons: (search) => get('/bills/delivery-persons', { search }),
+  create: (body) => unwrap(http.post('/bills', body)),
+  update: (id, body) => unwrap(http.put(`/bills/${id}`, body)),
+  addPayment: (id, body) => unwrap(http.post(`/bills/${id}/payments`, body)),
+  cancel: (id, body) => unwrap(http.post(`/bills/${id}/cancel`, body)),
+};
+
+export const customerApi = {
+  list: (params) => get('/customers', params),
+  options: (search) => get('/customers/options', { search }),
+  lookup: (phone) => get('/customers/lookup', { phone }),
+  get: (id) => get(`/customers/${id}`),
+  create: (body) => unwrap(http.post('/customers', body)),
+  update: (id, body) => unwrap(http.put(`/customers/${id}`, body)),
+  remove: (id) => unwrap(http.delete(`/customers/${id}`)),
+  ledger: (id, params) => get(`/customers/${id}/payments`, params),
+  receivePayment: (id, body) => unwrap(http.post(`/customers/${id}/payments`, body)),
+  applyAdvance: (id) => unwrap(http.post(`/customers/${id}/apply-advance`)),
+  refund: (id, body) => unwrap(http.post(`/customers/${id}/refund`, body)),
+};
+
+export const productApi = {
+  list: (params) => get('/products', params),
+  options: (search, includeInactive) => get('/products/options', { search, includeInactive: includeInactive ? 'true' : undefined }),
+  lowStock: () => get('/products/low-stock'),
+  get: (id) => get(`/products/${id}`),
+  create: (body) => unwrap(http.post('/products', body)),
+  update: (id, body) => unwrap(http.put(`/products/${id}`, body)),
+  remove: (id) => unwrap(http.delete(`/products/${id}`)),
+  uploadImage: (id, file, onProgress) => uploadFile(`/products/${id}/image`, file, onProgress),
+  removeImage: (id) => unwrap(http.delete(`/products/${id}/image`)),
+  adjustStock: (id, body) => unwrap(http.post(`/products/${id}/adjust-stock`, body)),
+  movements: (id, params) => get(`/products/${id}/movements`, params),
+  priceHistory: (id, params) => get(`/products/${id}/price-history`, params),
+};
+
+export const companyApi = {
+  list: (params) => get('/companies', params),
+  options: (search) => get('/companies/options', { search }),
+  get: (id) => get(`/companies/${id}`),
+  create: (body) => unwrap(http.post('/companies', body)),
+  update: (id, body) => unwrap(http.put(`/companies/${id}`, body)),
+  remove: (id) => unwrap(http.delete(`/companies/${id}`)),
+  payments: (id, params) => get(`/companies/${id}/payments`, params),
+  pay: (id, body) => unwrap(http.post(`/companies/${id}/payments`, body)),
+};
+
+export const purchaseApi = {
+  list: (params) => get('/purchases', params),
+  get: (id) => get(`/purchases/${id}`),
+  create: (body) => unwrap(http.post('/purchases', body)),
+  update: (id, body) => unwrap(http.put(`/purchases/${id}`, body)),
+  cancel: (id, body) => unwrap(http.post(`/purchases/${id}/cancel`, body)),
+  addPayment: (id, body) => unwrap(http.post(`/purchases/${id}/payments`, body)),
+  voidPayment: (id, paymentId, body) => unwrap(http.post(`/purchases/${id}/payments/${paymentId}/void`, body)),
+};
+
+export const settingsApi = {
+  public: () => get('/settings/public'),
+  get: () => get('/settings'),
+  update: (body) => unwrap(http.put('/settings', body)),
+  uploadAsset: (asset, file, onProgress) => uploadFile(`/settings/${asset}`, file, onProgress),
+  removeAsset: (asset) => unwrap(http.delete(`/settings/${asset}`)),
+};
+
+export const userApi = {
+  list: () => get('/users'),
+  create: (body) => unwrap(http.post('/users', body)),
+  update: (id, body) => unwrap(http.put(`/users/${id}`, body)),
+  resetPassword: (id, body) => unwrap(http.post(`/users/${id}/reset-password`, body)),
+  remove: (id) => unwrap(http.delete(`/users/${id}`)),
+};
+
+export const auditApi = {
+  list: (params) => get('/audit-logs', params),
+};

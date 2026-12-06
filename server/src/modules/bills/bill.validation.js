@@ -1,0 +1,125 @@
+import { z } from 'zod';
+import { PAYMENT_MODES, PAYMENT_STATUS } from '../../constants/index.js';
+import {
+  money,
+  mobileNumber,
+  objectId,
+  optionalDate,
+  optionalMobile,
+  optionalObjectId,
+  optionalString,
+  paginationQuery,
+  pastDate,
+  paymentMode,
+  percent,
+  quantity,
+  requestId,
+  requiredString,
+  validRange,
+  versionField,
+} from '../../utils/validators.js';
+
+const itemSchema = z.object({
+  // Id of the saved row this edits; absent for a new row.
+  _id: optionalObjectId,
+  // Optional: a row without a product is free text and does not touch stock.
+  product: optionalObjectId,
+  description: requiredString('Description', 200),
+  qty: quantity('Qty'),
+  rate: money('Rate'),
+  discountPercent: percent('Discount').default(0),
+});
+
+const itemsSchema = z.array(itemSchema).min(1, 'Add at least one item').max(100, 'A bill can have at most 100 items');
+
+const deliverySchema = z
+  .object({
+    name: optionalString(80),
+    phone: optionalMobile,
+  })
+  .default({ name: '', phone: '' });
+
+const customerSchema = z.object({
+  phone: mobileNumber,
+  name: requiredString('Customer name', 120),
+  address: optionalString(300),
+});
+
+const paymentSchema = z
+  .object({
+    // Money received at the counter now. More than the bill's due goes to the customer's advance.
+    amount: money('Amount received').default(0),
+    mode: z.preprocess((v) => (v === '' || v === null ? undefined : v), paymentMode.optional()),
+    // Use the customer's advance balance first.
+    useAdvance: z.boolean().default(true),
+  })
+  .refine((p) => p.amount === 0 || Boolean(p.mode), { path: ['mode'], message: 'Choose a payment method' })
+  .default({ amount: 0, useAdvance: true });
+
+export const createBillSchema = z.object({
+  date: pastDate('Bill date'),
+  customer: customerSchema,
+  deliveryPerson: deliverySchema,
+  items: itemsSchema,
+  extraDiscount: money('Extra discount').default(0),
+  notes: optionalString(300),
+  payment: paymentSchema,
+  requestId,
+});
+
+/** Number, date and customer are fixed once saved; the customer's name and address on the bill can be corrected. */
+export const updateBillSchema = z.object({
+  customerName: requiredString('Customer name', 120),
+  customerAddress: optionalString(300),
+  deliveryPerson: deliverySchema,
+  items: itemsSchema,
+  extraDiscount: money('Extra discount').default(0),
+  notes: optionalString(300),
+  updatedAt: versionField,
+});
+
+export const billPaymentSchema = z
+  .object({
+    amount: money('Amount').default(0),
+    mode: z.preprocess((v) => (v === '' || v === null ? undefined : v), paymentMode.optional()),
+    useAdvance: z.boolean().default(false),
+    note: optionalString(300),
+    requestId,
+  })
+  .refine((p) => p.amount === 0 || Boolean(p.mode), { path: ['mode'], message: 'Choose a payment method' })
+  .refine((p) => p.amount > 0 || p.useAdvance, { path: ['amount'], message: 'Enter the amount received' });
+
+export const cancelBillSchema = z.object({
+  reason: requiredString('Reason', 300, 3),
+  // What happens to money already paid on the bill.
+  refundTo: z.enum(['advance', 'cash']).default('advance'),
+  refundMode: z.enum(PAYMENT_MODES).default('cash'),
+});
+
+const filterFields = {
+  search: paginationQuery.search,
+  from: optionalDate,
+  to: optionalDate,
+  customer: optionalObjectId,
+  status: z.preprocess(
+    (v) => (v === '' || v === 'all' ? undefined : v),
+    z.enum([...Object.values(PAYMENT_STATUS), 'cancelled'], { error: 'Invalid status' }).optional(),
+  ),
+};
+
+export const listBillsQuery = z
+  .object({
+    ...paginationQuery,
+    ...filterFields,
+    sort: z.enum(['date', 'billNo', 'total', 'balanceDue', 'customerName']).default('date'),
+    summary: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+  })
+  .refine(...validRange);
+
+export const billSummaryQuery = z.object(filterFields).refine(...validRange);
+
+export const nextNumberQuery = z.object({ date: optionalDate });
+
+export const deliveryPersonsQuery = z.object({ search: paginationQuery.search });
+
+export const billIdParam = z.object({ id: objectId });

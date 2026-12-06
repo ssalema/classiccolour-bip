@@ -1,0 +1,170 @@
+import { Company } from '../../models/Company.js';
+import { Purchase } from '../../models/Purchase.js';
+import { SupplierPayment } from '../../models/SupplierPayment.js';
+import { ApiError } from '../../utils/ApiError.js';
+import { roundMoney } from '../../utils/money.js';
+import { buildPaginationMeta, sortSpec, wordPrefixFilter } from '../../utils/query.js';
+import { isDuplicateKey, runInTransaction } from '../../services/transaction.js';
+import { adjustCompany, newBatchId } from '../../services/ledger.js';
+import { audit } from '../../services/audit.js';
+import { invalidateCache } from '../../services/cache.js';
+import { allocateSupplierOldestFirst, writeSupplierPayments } from '../purchases/purchaseSettlement.js';
+
+const LIST_FIELDS = 'name contactPerson phone email address gstin stats lastPurchaseAt createdAt updatedAt';
+
+const SORTS = {
+  createdAt: 'createdAt',
+  lastPurchaseAt: 'lastPurchaseAt',
+  outstanding: 'stats.outstanding',
+  totalPurchased: 'stats.totalPurchased',
+};
+
+const nameTaken = () => ApiError.conflict('A company with this name already exists', [{ field: 'name', message: 'Name already in use' }]);
+
+function searchFilter(search) {
+  if (!search) return {};
+  return wordPrefixFilter('nameWords', search) ?? { _id: null };
+}
+
+export async function listCompanies({ page, limit, search, sort, order, filter }) {
+  const query = { ...searchFilter(search) };
+  if (filter === 'due') query['stats.outstanding'] = { $gt: 0 };
+
+  let finder = Company.find(query);
+  finder = sort === 'name'
+    ? finder.collation({ locale: 'en', strength: 2 }).sort({ name: order === 'asc' ? 1 : -1, _id: 1 })
+    : finder.sort(sortSpec(SORTS[sort], order));
+
+  const [rows, total, totals] = await Promise.all([
+    finder.skip((page - 1) * limit).limit(limit).select(LIST_FIELDS).lean(),
+    Company.countDocuments(query),
+    Company.aggregate([
+      { $group: { _id: null, count: { $sum: 1 }, purchased: { $sum: '$stats.totalPurchased' }, outstanding: { $sum: '$stats.outstanding' } } },
+    ]),
+  ]);
+  const meta = buildPaginationMeta({ page, limit, total });
+  meta.summary = {
+    companies: totals[0]?.count ?? 0,
+    purchased: roundMoney(totals[0]?.purchased ?? 0),
+    outstanding: roundMoney(totals[0]?.outstanding ?? 0),
+  };
+  return { data: rows, meta };
+}
+
+export function companyOptions(search) {
+  return Company.find(searchFilter(search))
+    .collation({ locale: 'en', strength: 2 })
+    .sort({ name: 1 })
+    .limit(15)
+    .select('name phone stats.outstanding')
+    .lean();
+}
+
+export async function getCompany(id) {
+  const company = await Company.findById(id).select(LIST_FIELDS + ' notes').lean();
+  if (!company) throw ApiError.notFound('Company not found');
+  return company;
+}
+
+async function assertNameFree(name, exceptId) {
+  const filter = { name };
+  if (exceptId) filter._id = { $ne: exceptId };
+  if (await Company.exists(filter).collation({ locale: 'en', strength: 2 })) throw nameTaken();
+}
+
+export async function createCompany(body, ctx) {
+  await assertNameFree(body.name);
+  try {
+    const company = await Company.create(body);
+    await audit(ctx, { action: 'company.create', entity: 'Company', entityId: company._id, label: company.name });
+    return company.toObject();
+  } catch (err) {
+    if (isDuplicateKey(err, 'name')) throw nameTaken();
+    throw err;
+  }
+}
+
+/** Purchases keep the supplier name they were saved with; renaming changes the record only. */
+export async function updateCompany(id, body, ctx) {
+  const company = await Company.findById(id);
+  if (!company) throw ApiError.notFound('Company not found');
+  await assertNameFree(body.name, id);
+  Object.assign(company, body);
+  try {
+    await company.save();
+  } catch (err) {
+    if (isDuplicateKey(err, 'name')) throw nameTaken();
+    throw err;
+  }
+  await audit(ctx, { action: 'company.update', entity: 'Company', entityId: id, label: company.name });
+  return company.toObject();
+}
+
+export async function deleteCompany(id, ctx) {
+  const company = await Company.findById(id).lean();
+  if (!company) throw ApiError.notFound('Company not found');
+  const [purchases, payments] = await Promise.all([Purchase.exists({ company: id }), SupplierPayment.exists({ company: id })]);
+  if (purchases || payments) throw ApiError.conflict('This company has purchases or payments, so it cannot be deleted.');
+  await Company.deleteOne({ _id: id });
+  await audit(ctx, { action: 'company.delete', entity: 'Company', entityId: id, label: company.name });
+  invalidateCache();
+  return company;
+}
+
+export async function listCompanyPayments(companyId, { page, limit }) {
+  const filter = { company: companyId };
+  const [rows, total] = await Promise.all([
+    SupplierPayment.find(filter).sort({ date: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    SupplierPayment.countDocuments(filter),
+  ]);
+  return { data: rows, meta: buildPaginationMeta({ page, limit, total }) };
+}
+
+/**
+ * Pays a supplier against their unpaid purchases, oldest first. Paying more than is owed is refused:
+ * advances to suppliers are not tracked, so every rupee must land on a purchase.
+ */
+export async function payCompany(companyId, { amount, mode, reference, date = new Date(), note, requestId }, ctx) {
+  if (requestId && (await SupplierPayment.exists({ requestId }))) return { company: await getCompany(companyId), duplicate: true, purchases: 0 };
+
+  const outcome = await runInTransaction(async (session) => {
+    const company = await Company.findById(companyId).select('name stats').session(session).lean();
+    if (!company) throw ApiError.notFound('Company not found');
+    const owed = roundMoney(company.stats?.outstanding ?? 0);
+    if (owed <= 0) throw ApiError.badRequest(`Nothing is due to ${company.name}.`);
+    if (amount > owed + 0.004) {
+      throw ApiError.badRequest(`Only ₹${owed} is due to ${company.name}.`, [{ field: 'amount', message: 'More than the amount due' }]);
+    }
+
+    const { allocations, left } = await allocateSupplierOldestFirst(companyId, amount, session);
+    if (left > 0.004) throw ApiError.conflict('The amount due changed while this was being saved. Please reload and try again.');
+
+    const batchId = newBatchId();
+    const rows = allocations.map(({ purchase, amount: paid }) => ({
+      company: companyId,
+      purchase: purchase._id,
+      purchaseNo: purchase.purchaseNo,
+      invoiceNo: purchase.invoiceNo,
+      amount: paid,
+      mode,
+      reference,
+      date,
+      note,
+      batchId,
+    }));
+    if (requestId && rows.length) rows[0].requestId = requestId;
+    await writeSupplierPayments(rows, ctx, session);
+    await adjustCompany(companyId, { totalPaid: amount, outstanding: -amount }, session);
+    await audit(ctx, {
+      action: 'company.payment',
+      entity: 'Company',
+      entityId: companyId,
+      label: company.name,
+      summary: `₹${amount} ${mode} · ${allocations.length} purchase(s)`,
+    }, session);
+    return { purchases: allocations.length };
+  });
+
+  invalidateCache();
+  return { company: await getCompany(companyId), duplicate: false, ...outcome };
+}

@@ -1,0 +1,289 @@
+/* A5 bill for preview, print and PDF. Physical units (mm / pt) keep the A5 layout exact. Flat colours only. */
+
+.bl-root,
+.bl-root * {
+  box-sizing: border-box;
+}
+
+.bl-root {
+  --bl-navy: #0f2a47;
+  --bl-navy-tint: #eef2f7;
+  --bl-teal: #0e8a87;
+  --bl-ink: #16212e;
+  --bl-muted: #5a6878;
+  --bl-line: #c9d3de;
+  --bl-on-navy: #ffffff;
+  font-family: 'Inter Variable', 'Inter', 'Segoe UI', Arial, sans-serif;
+  color: var(--bl-ink);
+  background: #fff;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  font-variant-ligatures: no-contextual;
+}
+
+.bl-page {
+  position: relative;
+  width: 148mm;
+  min-height: 210mm;
+  padding: 7mm 8mm 6mm;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  font-size: 8.4pt;
+  line-height: 1.35;
+  overflow: hidden;
+  page-break-after: always;
+  break-after: page;
+}
+.bl-page:last-child {
+  page-break-after: auto;
+  break-after: auto;
+}
+
+/* Header: logo + business details */
+.bl-head {
+  display: flex;
+  align-items: center;
+  gap: 4mm;
+  padding-bottom: 2.5mm;
+  border-bottom: 0.7mm solid var(--bl-teal);
+}
+.bl-logo {
+  flex-shrink: 0;
+  max-width: 34mm;
+  max-height: 17mm;
+  object-fit: contain;
+}
+.bl-biz {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+}
+.bl-biz-name {
+  font-size: 14pt;
+  font-weight: 800;
+  color: var(--bl-navy);
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+.bl-tagline {
+  font-size: 7.5pt;
+  color: var(--bl-teal);
+  font-weight: 600;
+  margin-top: 0.4mm;
+}
+.bl-biz-line {
+  font-size: 7.2pt;
+  color: var(--bl-muted);
+  margin-top: 0.4mm;
+}
+
+.bl-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 2.5mm 0 2mm;
+}
+.bl-title {
+  font-size: 10.5pt;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  color: var(--bl-navy);
+}
+.bl-page-no {
+  font-size: 7pt;
+  color: var(--bl-muted);
+}
+
+.bl-meta {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 1.2mm 4mm;
+  padding: 2mm 2.5mm;
+  background: var(--bl-navy-tint);
+  border-radius: 1mm;
+  margin-bottom: 2.5mm;
+}
+.bl-meta-row {
+  display: flex;
+  gap: 1.5mm;
+  min-width: 0;
+}
+.bl-label {
+  color: var(--bl-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bl-value {
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bl-right {
+  text-align: right;
+  justify-content: flex-end;
+}
+
+/* Items */
+.bl-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.bl-table th {
+  background: var(--bl-navy);
+  color: var(--bl-on-navy);
+  font-weight: 700;
+  font-size: 7.4pt;
+  padding: 1.6mm 1.4mm;
+  text-align: right;
+}
+.bl-table th:first-child {
+  border-top-left-radius: 1mm;
+}
+.bl-table th:last-child {
+  border-top-right-radius: 1mm;
+}
+.bl-table td {
+  padding: 1.4mm;
+  border-bottom: 0.25mm solid var(--bl-line);
+  text-align: right;
+  vertical-align: top;
+}
+.bl-table .bl-col-sr {
+  width: 7mm;
+  text-align: center;
+}
+.bl-table .bl-desc {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.bl-table .bl-col-qty {
+  width: 16mm;
+}
+.bl-table .bl-col-rate {
+  width: 17mm;
+}
+.bl-table .bl-col-disc {
+  width: 10mm;
+}
+.bl-table .bl-col-amount {
+  width: 21mm;
+}
+.bl-filler td {
+  border-bottom: 0.25mm solid #eef1f5;
+  height: 5.6mm;
+}
+
+/* Totals */
+.bl-bottom {
+  display: flex;
+  gap: 4mm;
+  margin-top: 2.5mm;
+  align-items: flex-start;
+}
+.bl-words {
+  flex: 1;
+  min-width: 0;
+  font-size: 7.4pt;
+}
+.bl-words-value {
+  font-weight: 600;
+  display: block;
+  margin-top: 0.5mm;
+}
+.bl-notes {
+  margin-top: 2mm;
+  font-size: 7.4pt;
+  color: var(--bl-muted);
+}
+.bl-totals {
+  width: 56mm;
+  flex-shrink: 0;
+}
+.bl-total-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.8mm 1.5mm;
+}
+.bl-total-row span:last-child {
+  font-weight: 600;
+}
+.bl-grand {
+  background: var(--bl-navy);
+  color: var(--bl-on-navy);
+  border-radius: 1mm;
+  padding: 1.6mm 1.8mm;
+  font-size: 9.5pt;
+  font-weight: 800;
+  margin: 1mm 0;
+}
+.bl-grand span:last-child {
+  font-weight: 800;
+}
+.bl-due span:last-child {
+  color: #c8372d;
+}
+
+.bl-spacer {
+  flex: 1;
+}
+
+.bl-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 4mm;
+  margin-top: 4mm;
+  padding-top: 2mm;
+  border-top: 0.25mm solid var(--bl-line);
+}
+.bl-footer-msg {
+  font-size: 7.4pt;
+  font-weight: 700;
+  color: var(--bl-navy);
+}
+.bl-terms {
+  font-size: 6.8pt;
+  color: var(--bl-muted);
+  margin-top: 0.6mm;
+  white-space: pre-line;
+}
+.bl-sign {
+  text-align: center;
+  font-size: 7pt;
+  color: var(--bl-muted);
+  min-width: 38mm;
+}
+.bl-sign-line {
+  border-top: 0.3mm solid var(--bl-ink);
+  padding-top: 1mm;
+  margin-top: 10mm;
+}
+.bl-continued {
+  text-align: right;
+  font-size: 7pt;
+  color: var(--bl-muted);
+  margin-top: 2mm;
+}
+
+.bl-watermark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.bl-watermark span {
+  transform: rotate(-30deg);
+  font-size: 40pt;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: rgba(200, 55, 45, 0.16);
+  border: 1.2mm solid rgba(200, 55, 45, 0.16);
+  padding: 2mm 8mm;
+  border-radius: 3mm;
+}

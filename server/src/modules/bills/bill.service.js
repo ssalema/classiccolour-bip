@@ -1,0 +1,599 @@
+import mongoose from 'mongoose';
+import { Bill } from '../../models/Bill.js';
+import { Customer } from '../../models/Customer.js';
+import { Payment } from '../../models/Payment.js';
+import { DOC_STATUS, LEDGER_MODE, PAYMENT_KIND, PAYMENT_STATUS } from '../../constants/index.js';
+import { ApiError } from '../../utils/ApiError.js';
+import { logger } from '../../config/logger.js';
+import { lineAmount, paymentStatusOf, roundMoney, roundQty, sumMoney } from '../../utils/money.js';
+import { buildPaginationMeta, dateRange, escapeRegex, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
+import { isDuplicateKey, runInTransaction } from '../../services/transaction.js';
+import { allocateNumber, numberContext, peekNumber, resyncCounter } from '../../services/numbering.js';
+import { applyStockChanges, assertQtyFitsUnit, loadProducts } from '../../services/inventory.js';
+import { adjustCustomer, newBatchId, writePayments } from '../../services/ledger.js';
+import { audit, createdByFields } from '../../services/audit.js';
+import { cached, invalidateCache } from '../../services/cache.js';
+import { billNumbering, getSettingsDoc } from '../settings/setting.service.js';
+import { settleBill } from './billSettlement.js';
+
+const MAX_NUMBER_ATTEMPTS = 3;
+
+const LIST_FIELDS =
+  'billNo date customer customerName customerPhone total paidAmount advanceApplied balanceDue paymentStatus paymentMode status createdByName updatedAt createdAt';
+
+const ACTIVE = { status: DOC_STATUS.ACTIVE };
+
+// ---------------------------------------------------------------- items & totals
+
+const newItemId = () => new mongoose.Types.ObjectId();
+
+/**
+ * Builds stored rows from submitted ones: product rows take the product's unit, amounts are computed
+ * here (never trusted from the browser), saved rows keep their `_id`.
+ */
+function buildItems(rows, products, keepIds = new Set()) {
+  return rows.map((row, i) => {
+    const product = row.product ? products.get(String(row.product)) : null;
+    if (product) assertQtyFitsUnit(row.qty, product.unit, `Row ${i + 1} (${product.name})`);
+    return {
+      _id: row._id && keepIds.has(String(row._id)) ? new mongoose.Types.ObjectId(row._id) : newItemId(),
+      product: product ? product._id : null,
+      description: row.description,
+      unit: product ? product.unit : '',
+      qty: roundQty(row.qty),
+      rate: roundMoney(row.rate),
+      discountPercent: roundMoney(row.discountPercent ?? 0),
+      amount: lineAmount(row.qty, row.rate, row.discountPercent),
+    };
+  });
+}
+
+function computeTotals(items, extraDiscount) {
+  const subtotal = sumMoney(items.map((i) => i.qty * i.rate));
+  const net = sumMoney(items.map((i) => i.amount));
+  if (extraDiscount > net + 0.004) {
+    throw ApiError.badRequest('Extra discount cannot be more than the bill amount', [
+      { field: 'extraDiscount', message: 'More than the bill amount' },
+    ]);
+  }
+  return {
+    subtotal,
+    itemDiscount: roundMoney(subtotal - net),
+    extraDiscount: roundMoney(extraDiscount),
+    total: roundMoney(net - extraDiscount),
+  };
+}
+
+/** Stock deltas for product rows: `sign` -1 sells, +1 returns. */
+const stockChanges = (items, sign) =>
+  items.filter((i) => i.product).map((i) => ({ product: i.product, qty: roundQty(sign * i.qty) }));
+
+// ---------------------------------------------------------------- reads
+
+/**
+ * Index-backed search: a bill number ("CC/26-27/0012"), its digits ("0012"), a customer name word
+ * or a phone prefix.
+ */
+function searchFilter(search) {
+  if (!search) return {};
+  if (search.includes('/')) return { billNo: new RegExp(`^${escapeRegex(search.toUpperCase())}`) };
+  const byWords = wordPrefixFilter('customerWords', search);
+  if (/^\d+$/.test(search)) {
+    const byNumber = { billNo: new RegExp(`${escapeRegex(search)}$`) };
+    return byWords ? { $or: [byWords, byNumber] } : byNumber;
+  }
+  return byWords ?? { _id: null };
+}
+
+function buildFilter({ search, from, to, customer, status }) {
+  const filter = {};
+  if (status === 'cancelled') filter.status = DOC_STATUS.CANCELLED;
+  else {
+    filter.status = DOC_STATUS.ACTIVE;
+    if (status) filter.paymentStatus = status;
+  }
+  if (customer) filter.customer = new mongoose.Types.ObjectId(customer);
+  const date = dateRange(from, to);
+  if (date) filter.date = date;
+  return { ...filter, ...searchFilter(search) };
+}
+
+/** Totals for the whole filtered set; cached until the next write. */
+export function summarizeBills(query) {
+  const { search, from, to, customer, status } = query;
+  return cached(`bills:summary:${JSON.stringify({ search, from, to, customer, status })}`, async () => {
+    const [row] = await Bill.aggregate([
+      { $match: buildFilter(query) },
+      {
+        $group: {
+          _id: null,
+          totalAmount: { $sum: '$total' },
+          collected: { $sum: { $add: ['$paidAmount', '$advanceApplied'] } },
+          due: { $sum: '$balanceDue' },
+          count: { $sum: 1 },
+          paidCount: { $sum: { $cond: [{ $eq: ['$paymentStatus', PAYMENT_STATUS.PAID] }, 1, 0] } },
+          partialCount: { $sum: { $cond: [{ $eq: ['$paymentStatus', PAYMENT_STATUS.PARTIAL] }, 1, 0] } },
+          unpaidCount: { $sum: { $cond: [{ $eq: ['$paymentStatus', PAYMENT_STATUS.UNPAID] }, 1, 0] } },
+          averageAmount: { $avg: '$total' },
+          customers: { $addToSet: '$customer' },
+        },
+      },
+      { $addFields: { customerCount: { $size: '$customers' } } },
+      { $project: { _id: 0, customers: 0 } },
+    ]);
+    const base = row ?? { totalAmount: 0, collected: 0, due: 0, count: 0, paidCount: 0, partialCount: 0, unpaidCount: 0, averageAmount: 0, customerCount: 0 };
+    return {
+      ...base,
+      totalAmount: roundMoney(base.totalAmount),
+      collected: roundMoney(base.collected),
+      due: roundMoney(base.due),
+      averageAmount: roundMoney(base.averageAmount ?? 0),
+    };
+  });
+}
+
+export async function listBills(query) {
+  const { page, limit, sort, order, summary: withSummary } = query;
+  const filter = buildFilter(query);
+  const spec = sort === 'billNo' ? { billNo: order === 'asc' ? 1 : -1 } : sortSpec(sort, order);
+  const [rows, total, summary] = await Promise.all([
+    Bill.find(filter).sort(spec).skip((page - 1) * limit).limit(limit).select(LIST_FIELDS).lean(),
+    withSummary ? null : Bill.countDocuments(filter),
+    withSummary ? summarizeBills(query) : null,
+  ]);
+  const meta = buildPaginationMeta({ page, limit, total: withSummary ? summary.count : total });
+  if (withSummary) meta.summary = summary;
+  return { data: rows, meta };
+}
+
+export async function getBill(id) {
+  const bill = await Bill.findById(id).lean();
+  if (!bill) throw ApiError.notFound('Bill not found');
+  const [payments, customer] = await Promise.all([
+    Payment.find({ bill: bill._id }).sort({ date: -1, _id: -1 }).lean(),
+    Customer.findById(bill.customer).select('name phone advanceBalance stats').lean(),
+  ]);
+  return { ...bill, payments, customerAccount: customer };
+}
+
+export async function nextBillNumber(date = new Date()) {
+  return peekNumber(numberContext(await billNumbering(), date));
+}
+
+/** Recent delivery people (name + latest phone), for the bill form's suggestions. */
+export async function deliveryPersons(search) {
+  const match = { 'deliveryPerson.name': { $nin: ['', null] } };
+  if (search) match['deliveryPerson.name'] = { $regex: `^${escapeRegex(search)}`, $options: 'i' };
+  return Bill.aggregate([
+    { $match: match },
+    { $sort: { date: -1 } },
+    { $limit: 500 },
+    { $group: { _id: { $toLower: '$deliveryPerson.name' }, name: { $first: '$deliveryPerson.name' }, phone: { $first: '$deliveryPerson.phone' }, last: { $first: '$date' } } },
+    { $sort: { last: -1 } },
+    { $limit: 10 },
+    { $project: { _id: 0, name: 1, phone: 1 } },
+  ]);
+}
+
+// ---------------------------------------------------------------- create
+
+const findByRequestId = async (requestId) => (requestId ? Bill.findOne({ requestId }).lean() : null);
+
+/** Saves still running, by `requestId`, so a retry that arrives mid-save waits instead of billing twice. */
+const savesInFlight = new Map();
+
+export function createBill(body, ctx) {
+  const { requestId } = body;
+  if (!requestId) return saveBillWithRetry(body, ctx);
+  const running = savesInFlight.get(requestId);
+  if (running) return running.then(({ bill }) => ({ bill, created: false }), () => createBill(body, ctx));
+  const save = saveBillWithRetry(body, ctx).finally(() => savesInFlight.delete(requestId));
+  savesInFlight.set(requestId, save);
+  return save;
+}
+
+async function saveBillWithRetry(body, ctx) {
+  const existing = await findByRequestId(body.requestId);
+  if (existing) return { bill: existing, created: false };
+
+  const [settings, numbering] = await Promise.all([getSettingsDoc(), billNumbering()]);
+  const context = numberContext(numbering, body.date);
+
+  for (let attempt = 1; attempt <= MAX_NUMBER_ATTEMPTS; attempt += 1) {
+    try {
+      const bill = await runInTransaction((session) => saveBill(body, ctx, { settings, context }, session));
+      invalidateCache();
+      logger.info('Bill created', { billNo: bill.billNo, total: bill.total });
+      return { bill, created: true };
+    } catch (err) {
+      if (isDuplicateKey(err, 'requestId')) return { bill: await findByRequestId(body.requestId), created: false };
+      if (!isDuplicateKey(err, 'billNo') || attempt === MAX_NUMBER_ATTEMPTS) throw err;
+      logger.warn('Bill number collision, resyncing counter', { attempt });
+      await resyncCounter(Bill, 'billNo', context);
+    }
+  }
+  throw ApiError.conflict('Could not allocate a unique bill number. Please try again.');
+}
+
+async function upsertCustomer({ phone, name, address }, session) {
+  const set = { name, nameWords: searchWords(name, phone) };
+  if (address) set.address = address;
+  return Customer.findOneAndUpdate(
+    { phone },
+    { $set: set, $setOnInsert: { phone } },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, session, runValidators: true },
+  ).lean();
+}
+
+async function saveBill(body, ctx, { settings, context }, session) {
+  const { date, customer: customerInput, deliveryPerson, items: rows, extraDiscount, notes, payment, requestId } = body;
+
+  const customer = await upsertCustomer(customerInput, session);
+  const products = await loadProducts(rows.map((r) => r.product), session, { activeOnly: true });
+  const items = buildItems(rows, products);
+  const totals = computeTotals(items, extraDiscount);
+
+  // Advance first (if asked), then the cash received; anything over the due becomes new advance.
+  const advanceApplied = payment.useAdvance ? roundMoney(Math.min(customer.advanceBalance ?? 0, totals.total)) : 0;
+  const dueAfterAdvance = roundMoney(totals.total - advanceApplied);
+  const cashApplied = roundMoney(Math.min(payment.amount, dueAfterAdvance));
+  const excess = roundMoney(payment.amount - cashApplied);
+  const balanceDue = roundMoney(dueAfterAdvance - cashApplied);
+
+  const billNo = await allocateNumber(context, session);
+  const [bill] = await Bill.create(
+    [
+      {
+        billNo,
+        fy: context.fy.label,
+        date,
+        customer: customer._id,
+        customerName: customerInput.name,
+        customerPhone: customer.phone,
+        customerAddress: customerInput.address || customer.address || '',
+        customerWords: searchWords(customerInput.name, customer.phone),
+        deliveryPerson,
+        items,
+        ...totals,
+        paidAmount: cashApplied,
+        advanceApplied,
+        balanceDue,
+        paymentStatus: paymentStatusOf(totals.total, balanceDue),
+        paymentMode: payment.amount > 0 ? payment.mode : '',
+        notes,
+        ...createdByFields(ctx),
+        requestId,
+      },
+    ],
+    { session },
+  );
+
+  await applyStockChanges(stockChanges(items, -1), {
+    type: 'sale',
+    ref: { kind: 'Bill', id: bill._id, no: billNo },
+    ctx,
+    allowNegative: settings.inventory?.allowNegativeStock,
+  }, session);
+
+  const batchId = newBatchId();
+  const common = { customer: customer._id, bill: bill._id, billNo, date, batchId, source: 'billing' };
+  await writePayments(
+    [
+      { ...common, kind: PAYMENT_KIND.ADVANCE_APPLIED, amount: advanceApplied, mode: LEDGER_MODE.ADVANCE, note: 'Advance used at billing' },
+      { ...common, kind: PAYMENT_KIND.BILL_PAYMENT, amount: cashApplied, mode: payment.mode, note: 'Payment at billing' },
+      { ...common, kind: PAYMENT_KIND.ADVANCE_DEPOSIT, amount: excess, mode: payment.mode, note: `Extra paid on bill ${billNo}` },
+    ],
+    ctx,
+    session,
+  );
+
+  await adjustCustomer(
+    customer._id,
+    {
+      advance: roundMoney(excess - advanceApplied),
+      billCount: 1,
+      totalBilled: totals.total,
+      totalPaid: roundMoney(cashApplied + advanceApplied),
+      outstanding: balanceDue,
+    },
+    session,
+    { lastBillAt: date },
+  );
+
+  await audit(ctx, {
+    action: 'bill.create',
+    entity: 'Bill',
+    entityId: bill._id,
+    label: billNo,
+    summary: `${customerInput.name} · ₹${totals.total} · ${bill.paymentStatus}`,
+    meta: { total: totals.total, paid: cashApplied, advanceApplied, advanceAdded: excess, balanceDue },
+  }, session);
+
+  const { requestId: _key, customerWords: _w, ...saved } = bill.toObject();
+  return saved;
+}
+
+// ---------------------------------------------------------------- edit
+
+const EDIT_CONFLICT =
+  'This bill was changed somewhere else after you opened it. Reload it to see the latest version, then make your changes again.';
+
+const ITEM_FIELDS = [
+  ['description', 'description'],
+  ['qty', 'qty'],
+  ['rate', 'rate'],
+  ['discountPercent', 'discount %'],
+];
+const itemSnapshot = ({ description, qty, unit, rate, discountPercent, amount }) => ({ description, qty, unit, rate, discountPercent, amount });
+
+function diffItems(before, after) {
+  const changes = [];
+  const old = new Map(before.map((item) => [String(item._id), item]));
+  after.forEach((item, i) => {
+    const prev = old.get(String(item._id));
+    const row = `Item ${i + 1}`;
+    if (!prev) {
+      changes.push({ field: `items.${item._id}`, label: `${row} added`, from: null, to: itemSnapshot(item) });
+      return;
+    }
+    old.delete(String(item._id));
+    if (String(prev.product ?? '') !== String(item.product ?? '')) {
+      changes.push({ field: `items.${item._id}.product`, label: `${row} product`, from: prev.description, to: item.description });
+    }
+    for (const [key, name] of ITEM_FIELDS) {
+      if (prev[key] !== item[key]) changes.push({ field: `items.${item._id}.${key}`, label: `${row} ${name}`, from: prev[key], to: item[key] });
+    }
+  });
+  before.forEach((item, i) => {
+    if (old.has(String(item._id))) {
+      changes.push({ field: `items.${item._id}`, label: `Item ${i + 1} removed`, from: itemSnapshot(item), to: null });
+    }
+  });
+  return changes;
+}
+
+function diffBill(current, next) {
+  const changes = [];
+  const add = (field, label, from, to) => from !== to && changes.push({ field, label, from, to });
+  add('customerName', 'Customer name', current.customerName, next.customerName);
+  add('customerAddress', 'Customer address', current.customerAddress ?? '', next.customerAddress);
+  add('deliveryPerson.name', 'Delivery person', current.deliveryPerson?.name ?? '', next.deliveryPerson.name);
+  add('deliveryPerson.phone', 'Delivery contact', current.deliveryPerson?.phone ?? '', next.deliveryPerson.phone);
+  changes.push(...diffItems(current.items, next.items));
+  add('extraDiscount', 'Extra discount', current.extraDiscount ?? 0, next.extraDiscount);
+  add('notes', 'Notes', current.notes ?? '', next.notes);
+  add('total', 'Total amount', current.total, next.total);
+  return changes;
+}
+
+/**
+ * Edits a bill: re-diffs stock per product, recomputes money and, if the new total is below what was
+ * already settled, returns the difference to the customer's advance (advance first, then cash).
+ * Refused if the bill changed since `updatedAt`; saving identical values is a no-op.
+ */
+export async function updateBill(id, body, ctx) {
+  const settings = await getSettingsDoc();
+  const result = await runInTransaction(async (session) => {
+    const current = await Bill.findOne({ _id: id, ...ACTIVE }).session(session).lean();
+    if (!current) throw ApiError.notFound('Bill not found or already cancelled');
+    if (body.updatedAt && current.updatedAt?.getTime() !== body.updatedAt.getTime()) throw ApiError.conflict(EDIT_CONFLICT);
+
+    const products = await loadProducts(body.items.map((r) => r.product), session);
+    // Products already on the bill may be inactive now; only newly added products must be active.
+    const existingProducts = new Set(current.items.filter((i) => i.product).map((i) => String(i.product)));
+    for (const row of body.items) {
+      const p = row.product && products.get(String(row.product));
+      if (p && !p.isActive && !existingProducts.has(String(p._id))) throw ApiError.badRequest(`"${p.name}" is inactive. Activate it in Products first.`);
+    }
+
+    const items = buildItems(body.items, products, new Set(current.items.map((i) => String(i._id))));
+    const totals = computeTotals(items, body.extraDiscount);
+    const next = {
+      customerName: body.customerName,
+      customerAddress: body.customerAddress,
+      deliveryPerson: body.deliveryPerson,
+      items,
+      notes: body.notes,
+      ...totals,
+    };
+
+    const changes = diffBill(current, next);
+    if (!changes.length) return { bill: current, changed: false };
+
+    // Money: anything settled above the new total goes back to the customer as advance.
+    const settled = roundMoney(current.paidAmount + current.advanceApplied);
+    const excess = roundMoney(Math.max(0, settled - totals.total));
+    const advanceBack = roundMoney(Math.min(excess, current.advanceApplied));
+    const cashBack = roundMoney(excess - advanceBack);
+    const paidAmount = roundMoney(current.paidAmount - cashBack);
+    const advanceApplied = roundMoney(current.advanceApplied - advanceBack);
+    const balanceDue = roundMoney(totals.total - paidAmount - advanceApplied);
+
+    const at = new Date();
+    const updated = await Bill.findOneAndUpdate(
+      // Matching the state just read makes this atomic against a concurrent edit, payment or cancel.
+      { _id: id, ...ACTIVE, updatedAt: current.updatedAt, paidAmount: current.paidAmount, advanceApplied: current.advanceApplied },
+      {
+        $set: {
+          ...next,
+          customerWords: searchWords(next.customerName, current.customerPhone),
+          paidAmount,
+          advanceApplied,
+          balanceDue,
+          paymentStatus: paymentStatusOf(totals.total, balanceDue),
+          updatedAt: at,
+        },
+        $push: { history: { at, by: ctx.user.id, byName: ctx.user.name, action: 'edit', changes } },
+      },
+      { returnDocument: 'after', runValidators: true, timestamps: false, session },
+    ).lean();
+    if (!updated) throw ApiError.conflict(EDIT_CONFLICT);
+
+    // Stock: what the bill took before minus what it takes now, per product.
+    await applyStockChanges([...stockChanges(current.items, 1), ...stockChanges(items, -1)], {
+      type: 'sale_edit',
+      ref: { kind: 'Bill', id: current._id, no: current.billNo },
+      ctx,
+      allowNegative: settings.inventory?.allowNegativeStock,
+    }, session);
+
+    const batchId = newBatchId();
+    const common = { customer: current.customer, bill: current._id, billNo: current.billNo, date: at, batchId, source: 'bill_edit' };
+    await writePayments(
+      [
+        { ...common, kind: PAYMENT_KIND.ADVANCE_APPLIED, amount: -advanceBack, mode: LEDGER_MODE.ADVANCE, note: 'Bill reduced: advance returned' },
+        { ...common, kind: PAYMENT_KIND.BILL_PAYMENT, amount: -cashBack, mode: LEDGER_MODE.ADJUSTMENT, note: 'Bill reduced: payment moved to advance' },
+        { ...common, kind: PAYMENT_KIND.ADVANCE_DEPOSIT, amount: cashBack, mode: LEDGER_MODE.ADJUSTMENT, note: `Overpaid after editing bill ${current.billNo}` },
+      ],
+      ctx,
+      session,
+    );
+
+    await adjustCustomer(current.customer, {
+      advance: excess,
+      totalBilled: roundMoney(totals.total - current.total),
+      totalPaid: -excess,
+      outstanding: roundMoney(balanceDue - current.balanceDue),
+    }, session);
+
+    await audit(ctx, {
+      action: 'bill.update',
+      entity: 'Bill',
+      entityId: current._id,
+      label: current.billNo,
+      summary: `${changes.length} change${changes.length === 1 ? '' : 's'}${excess ? ` · ₹${excess} returned to advance` : ''}`,
+      meta: { fields: changes.map((c) => c.label), fromTotal: current.total, toTotal: totals.total },
+    }, session);
+
+    return { bill: updated, changed: true, movedToAdvance: excess };
+  });
+
+  if (result.changed) invalidateCache();
+  return result;
+}
+
+// ---------------------------------------------------------------- payments on a bill
+
+/**
+ * Records a later payment on a bill: optional advance first, then cash. Cash above the due goes to
+ * the customer's advance. `requestId` makes a retried request return the bill instead of paying twice.
+ */
+export async function addBillPayment(id, { amount, mode, useAdvance, note, requestId }, ctx) {
+  if (requestId && (await Payment.exists({ requestId }))) return { bill: await getBill(id), duplicate: true };
+
+  const outcome = await runInTransaction(async (session) => {
+    const bill = await Bill.findOne({ _id: id, ...ACTIVE }).session(session).lean();
+    if (!bill) throw ApiError.notFound('Bill not found or cancelled');
+    if (bill.balanceDue <= 0) {
+      throw ApiError.badRequest('This bill is already fully paid. Record extra money as an advance on the customer instead.');
+    }
+
+    const customer = await Customer.findById(bill.customer).select('advanceBalance').session(session).lean();
+    const advance = useAdvance ? roundMoney(Math.min(customer?.advanceBalance ?? 0, bill.balanceDue)) : 0;
+    if (useAdvance && advance <= 0 && !amount) throw ApiError.badRequest('This customer has no advance balance to use.');
+
+    const cash = roundMoney(Math.min(amount, roundMoney(bill.balanceDue - advance)));
+    const excess = roundMoney(amount - cash);
+    const updated = await settleBill(bill, { cash, advance }, session);
+
+    const date = new Date();
+    const batchId = newBatchId();
+    const common = { customer: bill.customer, bill: bill._id, billNo: bill.billNo, date, batchId, source: 'bill_payment', note };
+    // The idempotency key goes on the first row actually written.
+    const rows = [
+      { ...common, kind: PAYMENT_KIND.ADVANCE_APPLIED, amount: advance, mode: LEDGER_MODE.ADVANCE },
+      { ...common, kind: PAYMENT_KIND.BILL_PAYMENT, amount: cash, mode },
+      { ...common, kind: PAYMENT_KIND.ADVANCE_DEPOSIT, amount: excess, mode, note: note || `Extra paid on bill ${bill.billNo}` },
+    ].filter((r) => r.amount >= 0.005);
+    if (rows.length && requestId) rows[0].requestId = requestId;
+    await writePayments(rows, ctx, session);
+
+    await adjustCustomer(bill.customer, {
+      advance: roundMoney(excess - advance),
+      totalPaid: roundMoney(cash + advance),
+      outstanding: -roundMoney(cash + advance),
+    }, session);
+
+    await audit(ctx, {
+      action: 'bill.payment',
+      entity: 'Bill',
+      entityId: bill._id,
+      label: bill.billNo,
+      summary: [cash && `₹${cash} ${mode}`, advance && `₹${advance} from advance`, excess && `₹${excess} to advance`].filter(Boolean).join(' · '),
+    }, session);
+    return { updated, cash, advance, excess };
+  });
+
+  invalidateCache();
+  return { bill: await getBill(id), ...outcome, duplicate: false };
+}
+
+// ---------------------------------------------------------------- cancel
+
+/**
+ * Cancels a bill (bills are never deleted, so numbers are never reused): returns its stock,
+ * gives back advance used and either credits the cash paid to advance or records it as refunded.
+ */
+export async function cancelBill(id, { reason, refundTo, refundMode }, ctx) {
+  const result = await runInTransaction(async (session) => {
+    const bill = await Bill.findOne({ _id: id, ...ACTIVE }).session(session).lean();
+    if (!bill) throw ApiError.notFound('Bill not found or already cancelled');
+
+    const at = new Date();
+    const cancelled = await Bill.findOneAndUpdate(
+      { _id: id, ...ACTIVE, paidAmount: bill.paidAmount, advanceApplied: bill.advanceApplied },
+      {
+        $set: { status: DOC_STATUS.CANCELLED, cancelledAt: at, cancelledBy: ctx.user.id, cancelledByName: ctx.user.name, cancelReason: reason },
+        $push: { history: { at, by: ctx.user.id, byName: ctx.user.name, action: 'cancel', note: reason, changes: [] } },
+      },
+      { returnDocument: 'after', timestamps: false, session },
+    ).lean();
+    if (!cancelled) throw ApiError.conflict('This bill changed while it was being cancelled. Please reload and try again.');
+
+    await applyStockChanges(stockChanges(bill.items, 1), {
+      type: 'sale_cancel',
+      ref: { kind: 'Bill', id: bill._id, no: bill.billNo },
+      note: reason,
+      ctx,
+      allowNegative: true,
+    }, session);
+
+    const toAdvance = refundTo === 'advance';
+    const batchId = newBatchId();
+    const common = { customer: bill.customer, bill: bill._id, billNo: bill.billNo, date: at, batchId, source: 'bill_cancel' };
+    await writePayments(
+      [
+        { ...common, kind: PAYMENT_KIND.ADVANCE_APPLIED, amount: -bill.advanceApplied, mode: LEDGER_MODE.ADVANCE, note: 'Bill cancelled: advance returned' },
+        toAdvance
+          ? { ...common, kind: PAYMENT_KIND.BILL_PAYMENT, amount: -bill.paidAmount, mode: LEDGER_MODE.ADJUSTMENT, note: 'Bill cancelled: payment moved to advance' }
+          : { ...common, kind: PAYMENT_KIND.BILL_PAYMENT, amount: -bill.paidAmount, mode: refundMode, note: 'Bill cancelled: payment refunded' },
+        toAdvance
+          ? { ...common, kind: PAYMENT_KIND.ADVANCE_DEPOSIT, amount: bill.paidAmount, mode: LEDGER_MODE.ADJUSTMENT, note: `Paid on cancelled bill ${bill.billNo}` }
+          : null,
+      ].filter(Boolean),
+      ctx,
+      session,
+    );
+
+    await adjustCustomer(bill.customer, {
+      advance: roundMoney(bill.advanceApplied + (toAdvance ? bill.paidAmount : 0)),
+      billCount: -1,
+      totalBilled: -bill.total,
+      totalPaid: -roundMoney(bill.paidAmount + bill.advanceApplied),
+      outstanding: -bill.balanceDue,
+    }, session);
+
+    await audit(ctx, {
+      action: 'bill.cancel',
+      entity: 'Bill',
+      entityId: bill._id,
+      label: bill.billNo,
+      summary: `Cancelled: ${reason}${bill.paidAmount ? ` · ₹${bill.paidAmount} ${toAdvance ? 'credited to advance' : `refunded (${refundMode})`}` : ''}`,
+    }, session);
+    return cancelled;
+  });
+
+  invalidateCache();
+  logger.info('Bill cancelled', { billNo: result.billNo });
+  return result;
+}

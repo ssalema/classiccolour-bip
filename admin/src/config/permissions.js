@@ -1,0 +1,22 @@
+/** Mirrors server/src/constants/permissions.js. Every user has all of them; the server enforces the checks. */
+export const P = Object.freeze({
+  BILLING_DASHBOARD: 'billing.dashboard',
+  BILLS_VIEW: 'bills.view',
+  BILLS_CREATE: 'bills.create',
+  BILLS_EDIT: 'bills.edit',
+  BILLS_CANCEL: 'bills.cancel',
+  PAYMENTS_RECORD: 'payments.record',
+  CUSTOMERS_VIEW: 'customers.view',
+  CUSTOMERS_MANAGE: 'customers.manage',
+  PURCHASE_DASHBOARD: 'purchase.dashboard',
+  PURCHASES_VIEW: 'purchases.view',
+  PURCHASES_MANAGE: 'purchases.manage',
+  COMPANIES_VIEW: 'companies.view',
+  COMPANIES_MANAGE: 'companies.manage',
+  PRODUCTS_VIEW: 'products.view',
+  PRODUCTS_MANAGE: 'products.manage',
+  STOCK_ADJUST: 'stock.adjust',
+  SETTINGS_MANAGE: 'settings.manage',
+  USERS_MANAGE: 'users.manage',
+  AUDIT_VIEW: 'audit.view',
+});

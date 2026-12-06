@@ -1,0 +1,603 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Controller, useForm, useWatch } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { useQuery } from '@tanstack/react-query';
+import {
+  Alert, Autocomplete, Box, Button, Card, Chip, CircularProgress, Divider, FormControlLabel, InputAdornment, MenuItem, Stack, Switch,
+  TextField, Typography,
+} from '@mui/material';
+import { Save, Wallet } from 'lucide-react';
+import { billApi, customerApi } from '../../api/services';
+import { queryKeys } from '../../api/queryKeys';
+import { useApiMutation } from '../../hooks/useApiMutation';
+import { useDebounce } from '../../hooks/useDebounce';
+import { appTime, now } from '../../utils/appTime';
+import { formatCurrency } from '../../utils/format';
+import { applyServerErrors, getErrorMessage } from '../../utils/errors';
+import { newRequestId } from '../../utils/requestId';
+import { PAYMENT_MODES, PAYMENT_MODE_LABELS, ROUTES } from '../../config/constants';
+import { cardPadding, radius } from '../../theme/theme';
+import { PageHeader } from '../../components/common/PageHeader';
+import { SectionHeader } from '../../components/common/SectionHeader';
+import { LocalizedDatePicker } from '../../components/common/LocalizedDatePicker';
+import { MOBILE_PATTERN, PhoneField } from '../../components/common/PhoneField';
+import { UnsavedChangesDialog } from '../../components/common/UnsavedChangesDialog';
+import { ErrorState } from '../../components/common/TableStates';
+import { BillItemsEditor, emptyItem } from './BillItemsEditor';
+import { computeTotals, isFractionalUnit, paymentBreakdown } from './billMath';
+
+// ---------------------------------------------------------------- schema
+
+const numberText = (label, { min = 0, max, required = false } = {}) =>
+  z
+    .union([z.string(), z.number()])
+    .transform((v) => (v === '' || v === null || v === undefined ? (required ? Number.NaN : 0) : Number(v)))
+    .refine((v) => Number.isFinite(v), required ? `Enter ${label.toLowerCase()}` : `${label} must be a number`)
+    .refine((v) => v >= min, `${label} cannot be negative`)
+    .refine((v) => max === undefined || v <= max, `${label} cannot be more than ${max}`);
+
+const itemSchema = z
+  .object({
+    _id: z.string().optional(),
+    product: z.string().nullable().optional(),
+    productInfo: z.any().optional(),
+    description: z.string().trim().min(1, 'Enter a description').max(200, 'Keep it under 200 characters'),
+    unit: z.string().optional(),
+    qty: numberText('Qty', { required: true }),
+    rate: numberText('Rate', { required: true }),
+    discountPercent: numberText('Discount', { max: 100 }),
+    origProduct: z.any().optional(),
+    origQty: z.any().optional(),
+  })
+  .superRefine((item, ctx) => {
+    if (Number.isFinite(item.qty) && item.qty <= 0) ctx.addIssue({ code: 'custom', path: ['qty'], message: 'Qty must be more than 0' });
+    const unit = item.unit || item.productInfo?.unit;
+    if (unit === 'PCS' && Number.isFinite(item.qty) && !Number.isInteger(item.qty)) {
+      ctx.addIssue({ code: 'custom', path: ['qty'], message: 'Pieces must be a whole number' });
+    }
+  });
+
+const buildSchema = (isEdit) =>
+  z
+    .object({
+      date: z.any().refine((d) => isEdit || (d && d.isValid?.()), 'Enter the bill date'),
+      phone: isEdit ? z.string().optional() : z.string().trim().regex(MOBILE_PATTERN, 'Enter a valid 10-digit mobile number'),
+      name: z.string().trim().min(1, 'Enter the customer name').max(120),
+      address: z.string().trim().max(300),
+      deliveryName: z.string().trim().max(80),
+      deliveryPhone: z.string().trim().refine((v) => v === '' || MOBILE_PATTERN.test(v), 'Enter a valid 10-digit mobile number'),
+      items: z.array(itemSchema).min(1, 'Add at least one item').max(100, 'A bill can have at most 100 items'),
+      extraDiscount: numberText('Extra discount'),
+      notes: z.string().trim().max(300),
+      payAmount: numberText('Amount received'),
+      payMode: z.string(),
+      useAdvance: z.boolean(),
+    })
+    .superRefine((v, ctx) => {
+      if (!isEdit && v.payAmount > 0 && !PAYMENT_MODES.includes(v.payMode)) {
+        ctx.addIssue({ code: 'custom', path: ['payMode'], message: 'Choose a payment method' });
+      }
+    });
+
+const blankForm = (phone = '') => ({
+  date: now(),
+  phone,
+  name: '',
+  address: '',
+  deliveryName: '',
+  deliveryPhone: '',
+  items: [emptyItem()],
+  extraDiscount: '',
+  notes: '',
+  payAmount: '',
+  payMode: 'cash',
+  useAdvance: true,
+});
+
+const productId = (p) => (p && typeof p === 'object' ? p._id : p) || null;
+
+function formFromBill(bill) {
+  return {
+    date: appTime(bill.date),
+    phone: bill.customerPhone ?? '',
+    name: bill.customerName ?? '',
+    address: bill.customerAddress ?? '',
+    deliveryName: bill.deliveryPerson?.name ?? '',
+    deliveryPhone: bill.deliveryPerson?.phone ?? '',
+    items: (bill.items ?? []).map((i) => {
+      const pid = productId(i.product);
+      return {
+        _id: i._id,
+        product: pid,
+        // Enough for the picker to show the row; stock is known once a product is picked again.
+        productInfo: pid ? { _id: pid, name: i.description, unit: i.unit } : null,
+        description: i.description ?? '',
+        unit: i.unit ?? '',
+        qty: i.qty ?? '',
+        rate: i.rate ?? '',
+        discountPercent: i.discountPercent || '',
+        origProduct: pid,
+        origQty: Number(i.qty) || 0,
+      };
+    }),
+    extraDiscount: bill.extraDiscount || '',
+    notes: bill.notes ?? '',
+    payAmount: '',
+    payMode: 'cash',
+    useAdvance: true,
+  };
+}
+
+/** Chosen day + the current time in the app timezone, so the bill files under the right day everywhere. */
+const toBillDate = (day) => {
+  const at = now();
+  return now().date(1).year(day.year()).month(day.month()).date(day.date())
+    .hour(at.hour()).minute(at.minute()).second(at.second()).millisecond(0)
+    .toISOString();
+};
+
+const toItemBody = (items, withIds) =>
+  items.map((i) => ({
+    ...(withIds && i._id ? { _id: i._id } : {}),
+    ...(i.product ? { product: i.product } : {}),
+    description: i.description.trim(),
+    qty: isFractionalUnit(i.unit || i.productInfo?.unit) ? Math.round(i.qty * 1000) / 1000 : i.qty,
+    rate: i.rate,
+    discountPercent: i.discountPercent || 0,
+  }));
+
+// Server field paths -> form fields.
+const FIELD_MAP = {
+  'customer.phone': 'phone',
+  'customer.name': 'name',
+  customerName: 'name',
+  'customer.address': 'address',
+  customerAddress: 'address',
+  'deliveryPerson.name': 'deliveryName',
+  'deliveryPerson.phone': 'deliveryPhone',
+  'payment.amount': 'payAmount',
+  'payment.mode': 'payMode',
+  'payment.useAdvance': 'useAdvance',
+};
+const mappedSetError = (setError) => (field, error) => setError(FIELD_MAP[field] ?? field, error);
+
+// ---------------------------------------------------------------- pieces
+
+function Row({ label, value, strong, tone, sx }) {
+  return (
+    <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, ...sx }}>
+      <Typography variant="body2" color={strong ? 'text.primary' : 'text.secondary'} sx={{ fontWeight: strong ? 700 : 400 }}>{label}</Typography>
+      <Typography variant="body2" color={tone} sx={{ fontWeight: strong ? 700 : 600, fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
+    </Box>
+  );
+}
+
+function DeliveryPersonFields({ control, register, setValue, errors }) {
+  const name = useWatch({ control, name: 'deliveryName' });
+  const search = useDebounce(name ?? '', 250);
+  const { data } = useQuery({
+    queryKey: queryKeys.bills.deliveryPersons(search),
+    queryFn: () => billApi.deliveryPersons(search).then((r) => r.data),
+    staleTime: 60_000,
+    placeholderData: (prev) => prev,
+  });
+  const options = data ?? [];
+
+  return (
+    <>
+      <Controller
+        name="deliveryName"
+        control={control}
+        render={({ field }) => (
+          <Autocomplete
+            freeSolo
+            options={options}
+            filterOptions={(x) => x}
+            getOptionLabel={(o) => (typeof o === 'string' ? o : o?.name ?? '')}
+            inputValue={field.value ?? ''}
+            onInputChange={(_, v, reason) => reason !== 'reset' && field.onChange(v)}
+            onChange={(_, v) => {
+              if (v && typeof v === 'object') {
+                field.onChange(v.name);
+                if (v.phone) setValue('deliveryPhone', v.phone, { shouldDirty: true, shouldValidate: true });
+              }
+            }}
+            renderOption={({ key, ...props }, o) => (
+              <Box component="li" key={o.name} {...props} sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
+                <span>{o.name}</span>
+                <Typography variant="caption" color="text.secondary">{o.phone}</Typography>
+              </Box>
+            )}
+            renderInput={(params) => (
+              <TextField {...params} label="Delivery person" size="small" onBlur={field.onBlur} error={Boolean(errors.deliveryName)} helperText={errors.deliveryName?.message} />
+            )}
+          />
+        )}
+      />
+      <PhoneField label="Delivery person mobile" size="small" registration={register('deliveryPhone')} error={errors.deliveryPhone} />
+    </>
+  );
+}
+
+function TotalsPanel({ control, register, errors, isEdit, bill, customer, onSubmit, saving }) {
+  const [items, extraDiscount, payAmount, useAdvance] = useWatch({ control, name: ['items', 'extraDiscount', 'payAmount', 'useAdvance'] });
+  const totals = computeTotals(items, extraDiscount);
+  const advanceBalance = customer?.advanceBalance ?? 0;
+  const pay = paymentBreakdown({ total: totals.total, received: payAmount, advanceBalance, useAdvance: useAdvance && advanceBalance > 0 });
+
+  // Editing: money already on the bill stays; anything over the new total moves to the customer's advance.
+  const settled = isEdit ? (bill?.paidAmount ?? 0) + (bill?.advanceApplied ?? 0) : 0;
+  const editDue = Math.max(0, totals.total - settled);
+  const editExcess = Math.max(0, settled - totals.total);
+
+  return (
+    <Card sx={{ p: cardPadding, position: { lg: 'sticky' }, top: { lg: 88 }, display: 'grid', gap: 1.25 }}>
+      <SectionHeader title="Totals" sx={{ mb: 0 }} />
+      <Row label="Subtotal" value={formatCurrency(totals.subtotal)} />
+      {totals.itemDiscount > 0 && <Row label="Item discount" value={`− ${formatCurrency(totals.itemDiscount)}`} />}
+      <TextField
+        label="Extra discount"
+        size="small"
+        type="number"
+        {...register('extraDiscount')}
+        error={Boolean(errors.extraDiscount)}
+        helperText={errors.extraDiscount?.message}
+        slotProps={{ input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> }, htmlInput: { step: 0.01, min: 0, inputMode: 'decimal' } }}
+      />
+      <Divider />
+      <Row label="Total" value={formatCurrency(totals.total)} strong sx={{ '& p': { fontSize: '1.05rem' } }} />
+
+      {isEdit ? (
+        <>
+          <Divider />
+          <Row label="Already paid" value={formatCurrency(settled)} />
+          <Row label="Balance due" value={formatCurrency(editDue)} tone={editDue > 0 ? 'error.main' : 'success.main'} />
+          {editExcess > 0 && (
+            <Alert severity="info" variant="outlined" sx={{ py: 0 }}>
+              {formatCurrency(editExcess)} paid over the new total will be added to the customer&apos;s advance.
+            </Alert>
+          )}
+        </>
+      ) : (
+        <>
+          <Divider />
+          <SectionHeader title="Payment" sx={{ mb: 0 }} />
+          {advanceBalance > 0 && (
+            <Controller
+              name="useAdvance"
+              control={control}
+              render={({ field }) => (
+                <FormControlLabel
+                  sx={{ mr: 0 }}
+                  control={<Switch checked={Boolean(field.value)} onChange={(e) => field.onChange(e.target.checked)} />}
+                  label={<Typography variant="body2">Use advance balance ({formatCurrency(advanceBalance)} available)</Typography>}
+                />
+              )}
+            />
+          )}
+          <Stack direction={{ xs: 'column', sm: 'row', lg: 'column', xl: 'row' }} spacing={1.5}>
+            <TextField
+              label="Amount received"
+              size="small"
+              type="number"
+              fullWidth
+              {...register('payAmount')}
+              error={Boolean(errors.payAmount)}
+              helperText={errors.payAmount?.message}
+              slotProps={{ input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> }, htmlInput: { step: 0.01, min: 0, inputMode: 'decimal' } }}
+            />
+            <Controller
+              name="payMode"
+              control={control}
+              render={({ field }) => (
+                <TextField select label="Mode" size="small" fullWidth {...field} error={Boolean(errors.payMode)} helperText={errors.payMode?.message}>
+                  {PAYMENT_MODES.map((m) => <MenuItem key={m} value={m}>{PAYMENT_MODE_LABELS[m]}</MenuItem>)}
+                </TextField>
+              )}
+            />
+          </Stack>
+          <Box sx={{ display: 'grid', gap: 0.75, bgcolor: 'surface.muted', borderRadius: radius.md, p: 1.5 }}>
+            {pay.advanceApplied > 0 && <Row label="Advance applied" value={formatCurrency(pay.advanceApplied)} />}
+            <Row label="Cash applied" value={formatCurrency(pay.cashApplied)} />
+            <Row label="Balance due" value={formatCurrency(pay.balanceDue)} strong tone={pay.balanceDue > 0 ? 'error.main' : 'success.main'} />
+          </Box>
+          {pay.toAdvance > 0 && (
+            <Alert severity="info" variant="outlined" icon={<Wallet size={18} />} sx={{ py: 0 }}>
+              {formatCurrency(pay.toAdvance)} will be added to the customer&apos;s advance.
+            </Alert>
+          )}
+        </>
+      )}
+
+      <Button
+        variant="contained"
+        size="large"
+        onClick={onSubmit}
+        disabled={saving}
+        startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <Save size={18} />}
+        sx={{ mt: 1 }}
+      >
+        {isEdit ? 'Save changes' : 'Save bill'}
+      </Button>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------- page
+
+export default function BillEditorPage() {
+  const { id } = useParams();
+  const isEdit = Boolean(id);
+  const navigate = useNavigate();
+  // "New bill" from a customer's page opens with their mobile, which looks the customer up.
+  const [searchParams] = useSearchParams();
+  const presetPhone = isEdit ? '' : (searchParams.get('phone') ?? '').replace(/\D/g, '').slice(-10);
+  const requestId = useRef(newRequestId()); // stable for this form, so a retried save bills once
+  const [conflict, setConflict] = useState(false);
+  const loadedVersion = useRef(null);
+
+  const schema = useMemo(() => buildSchema(isEdit), [isEdit]);
+  const {
+    control, register, handleSubmit, reset, setValue, setError, getValues,
+    formState: { errors, isDirty },
+  } = useForm({ resolver: zodResolver(schema), defaultValues: blankForm(presetPhone), mode: 'onSubmit', reValidateMode: 'onChange' });
+
+  // ---- edit: load the bill
+  const billQuery = useQuery({
+    queryKey: queryKeys.bills.detail(id),
+    queryFn: () => billApi.get(id).then((r) => r.data),
+    enabled: isEdit,
+  });
+  const bill = billQuery.data;
+
+  useEffect(() => {
+    if (!bill || loadedVersion.current === bill.updatedAt) return;
+    loadedVersion.current = bill.updatedAt;
+    reset(formFromBill(bill));
+    setConflict(false);
+  }, [bill, reset]);
+
+  // ---- create: bill number for the chosen date
+  const date = useWatch({ control, name: 'date' });
+  const dateKey = date?.isValid?.() ? date.format('YYYY-MM-DD') : null;
+  const numberQuery = useQuery({
+    queryKey: queryKeys.bills.nextNumber(dateKey),
+    queryFn: () => billApi.nextNumber(dateKey).then((r) => r.data),
+    enabled: !isEdit && Boolean(dateKey),
+    staleTime: 0,
+  });
+
+  // ---- create: returning customer lookup by mobile
+  const phone = useWatch({ control, name: 'phone' });
+  const validPhone = !isEdit && MOBILE_PATTERN.test(phone ?? '');
+  const lookup = useQuery({
+    queryKey: queryKeys.customers.lookup(phone),
+    queryFn: () => customerApi.lookup(phone).then((r) => r.data ?? null),
+    enabled: validPhone,
+    staleTime: 30_000,
+  });
+  const customer = isEdit ? bill?.customerAccount : validPhone ? lookup.data : null;
+  const filledFor = useRef(null);
+
+  useEffect(() => {
+    if (isEdit || !validPhone || !lookup.isSuccess || filledFor.current === phone) return;
+    filledFor.current = phone;
+    const found = lookup.data;
+    if (!found) return;
+    const { name, address } = getValues();
+    if (!name.trim() || name !== found.name) setValue('name', found.name ?? '', { shouldDirty: true, shouldValidate: Boolean(errors.name) });
+    if (!address.trim()) setValue('address', found.address ?? '', { shouldDirty: true });
+    setValue('useAdvance', (found.advanceBalance ?? 0) > 0, { shouldDirty: false });
+  }, [isEdit, validPhone, lookup.isSuccess, lookup.data, phone, getValues, setValue, errors.name]);
+
+  // ---- save
+  const mutation = useApiMutation(
+    (values) => {
+      if (isEdit) {
+        return billApi.update(id, {
+          customerName: values.name,
+          customerAddress: values.address,
+          deliveryPerson: { name: values.deliveryName, phone: values.deliveryPhone },
+          items: toItemBody(values.items, true),
+          extraDiscount: values.extraDiscount,
+          notes: values.notes,
+          updatedAt: bill.updatedAt,
+        });
+      }
+      const totals = computeTotals(values.items, values.extraDiscount);
+      return billApi.create({
+        date: toBillDate(values.date),
+        customer: { phone: values.phone, name: values.name, address: values.address },
+        deliveryPerson: { name: values.deliveryName, phone: values.deliveryPhone },
+        items: toItemBody(values.items, false),
+        extraDiscount: Math.min(values.extraDiscount, totals.net),
+        notes: values.notes,
+        payment: {
+          amount: values.payAmount,
+          ...(values.payAmount > 0 ? { mode: values.payMode } : {}),
+          useAdvance: Boolean(values.useAdvance) && (customer?.advanceBalance ?? 0) > 0,
+        },
+        requestId: requestId.current,
+      });
+    },
+    {
+      onSuccess: (response) => {
+        const saved = response?.data;
+        if (isEdit) {
+          reset(getValues()); // clean, so leaving doesn't warn
+          navigate(ROUTES.billDetail(id), { replace: true });
+        } else if (saved?._id) {
+          navigate(`${ROUTES.billDetail(saved._id)}?print=1`, { replace: true });
+        }
+      },
+    },
+  );
+
+  const submit = handleSubmit(
+    (values) =>
+      mutation.mutateAsync(values).catch((error) => {
+        if (error?.response?.status === 409) setConflict(true);
+        applyServerErrors(error, mappedSetError(setError));
+      }),
+  );
+
+  // ---- render
+  const crumbs = [
+    { label: 'Bills', to: ROUTES.BILLS },
+    ...(isEdit ? [{ label: bill?.billNo ?? 'Bill', to: ROUTES.billDetail(id) }, { label: 'Edit' }] : [{ label: 'New bill' }]),
+  ];
+
+  if (isEdit && billQuery.error) {
+    return (
+      <>
+        <PageHeader title="Edit bill" breadcrumbs={crumbs} />
+        <Card><ErrorState message={getErrorMessage(billQuery.error)} onRetry={billQuery.refetch} /></Card>
+      </>
+    );
+  }
+  if (isEdit && !bill) {
+    return (
+      <>
+        <PageHeader title="Edit bill" breadcrumbs={crumbs} />
+        <Box sx={{ display: 'grid', placeItems: 'center', py: 10 }}><CircularProgress /></Box>
+      </>
+    );
+  }
+  if (isEdit && bill.status === 'cancelled') {
+    return (
+      <>
+        <PageHeader title={`Edit ${bill.billNo}`} breadcrumbs={crumbs} />
+        <Alert severity="warning" action={<Button component={RouterLink} to={ROUTES.billDetail(id)} color="inherit">Open bill</Button>}>
+          This bill was cancelled and can no longer be changed.
+        </Alert>
+      </>
+    );
+  }
+
+  const outstanding = customer?.stats?.outstanding ?? 0;
+  const advance = customer?.advanceBalance ?? 0;
+
+  return (
+    <Box component="form" noValidate onSubmit={submit}>
+      <PageHeader
+        title={isEdit ? `Edit ${bill.billNo}` : 'New bill'}
+        subtitle={isEdit ? 'Number, date and mobile are fixed. Stock and the customer account update when you save.' : 'Pick products or type any description. Stock updates when you save.'}
+        breadcrumbs={crumbs}
+      />
+
+      {conflict && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={(
+            <Button color="inherit" size="small" onClick={() => { loadedVersion.current = null; billQuery.refetch(); }}>
+              Reload bill
+            </Button>
+          )}
+        >
+          Someone else changed this bill after you opened it. Reload to get the latest version; your unsaved changes will be lost.
+        </Alert>
+      )}
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 360px' }, gap: 2.5, alignItems: 'start' }}>
+        <Stack spacing={2.5} sx={{ minWidth: 0 }}>
+          <Card sx={{ p: cardPadding }}>
+            <SectionHeader title="Bill & customer" />
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+              <TextField
+                label="Bill No"
+                size="small"
+                value={isEdit ? bill.billNo : numberQuery.data?.billNo ?? ''}
+                placeholder={numberQuery.isFetching ? 'Loading…' : ''}
+                helperText={isEdit ? ' ' : 'Assigned when the bill is saved'}
+                slotProps={{ input: { readOnly: true }, inputLabel: { shrink: true } }}
+              />
+              {isEdit ? (
+                <TextField label="Date" size="small" value={appTime(bill.date).format('DD/MM/YYYY')} helperText=" " slotProps={{ input: { readOnly: true } }} />
+              ) : (
+                <Controller
+                  name="date"
+                  control={control}
+                  render={({ field, fieldState }) => (
+                    <LocalizedDatePicker
+                      label="Date"
+                      value={field.value}
+                      onChange={field.onChange}
+                      maxDate={now()}
+                      slotProps={{ textField: { fullWidth: true, size: 'small', error: Boolean(fieldState.error), helperText: fieldState.error?.message ?? ' ', onBlur: field.onBlur } }}
+                    />
+                  )}
+                />
+              )}
+
+              {isEdit ? (
+                <TextField label="Customer mobile" size="small" value={bill.customerPhone ?? ''} slotProps={{ input: { readOnly: true } }} />
+              ) : (
+                <PhoneField
+                  label="Customer mobile"
+                  size="small"
+                  autoFocus
+                  registration={register('phone')}
+                  error={errors.phone}
+                  helperText={validPhone && lookup.isSuccess ? (lookup.data ? 'Returning customer' : 'New customer: they will be added when you save') : ' '}
+                  endAdornment={validPhone && lookup.isFetching ? <CircularProgress size={16} /> : null}
+                />
+              )}
+              <TextField label="Customer name" size="small" {...register('name')} error={Boolean(errors.name)} helperText={errors.name?.message ?? ' '} />
+              <TextField
+                label="Address"
+                size="small"
+                multiline
+                maxRows={3}
+                {...register('address')}
+                error={Boolean(errors.address)}
+                helperText={errors.address?.message}
+                sx={{ gridColumn: { sm: '1 / -1' } }}
+              />
+              {customer && (advance > 0 || outstanding > 0) && (
+                <Stack direction="row" spacing={1} sx={{ gridColumn: { sm: '1 / -1' }, flexWrap: 'wrap', rowGap: 1 }}>
+                  {advance > 0 && <Chip color="success" variant="outlined" label={`Advance ${formatCurrency(advance)}`} />}
+                  {outstanding > 0 && <Chip color="error" variant="outlined" label={`Outstanding ${formatCurrency(outstanding)}`} />}
+                </Stack>
+              )}
+              <DeliveryPersonFields control={control} register={register} setValue={setValue} errors={errors} />
+            </Box>
+          </Card>
+
+          <Card sx={{ p: cardPadding }}>
+            <SectionHeader title="Items" subtitle="Amount = Qty × Rate less the row discount." />
+            <BillItemsEditor control={control} setValue={setValue} errors={errors} />
+          </Card>
+
+          <Card sx={{ p: cardPadding }}>
+            <SectionHeader title="Notes" />
+            <TextField
+              fullWidth
+              multiline
+              minRows={2}
+              placeholder="Printed on the bill (optional)"
+              {...register('notes')}
+              error={Boolean(errors.notes)}
+              helperText={errors.notes?.message}
+            />
+          </Card>
+        </Stack>
+
+        <TotalsPanel
+          control={control}
+          register={register}
+          errors={errors}
+          isEdit={isEdit}
+          bill={bill}
+          customer={customer}
+          onSubmit={submit}
+          saving={mutation.isPending}
+        />
+      </Box>
+
+      <UnsavedChangesDialog when={isDirty && !mutation.isPending} />
+    </Box>
+  );
+}

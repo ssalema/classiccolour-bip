@@ -1,0 +1,44 @@
+{
+  "name": "classic-colour-server",
+  "version": "1.0.0",
+  "description": "REST API for the Classic Colour billing, purchase and inventory system",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node node_modules/nodemon/bin/nodemon.js src/server.js",
+    "start": "node src/server.js",
+    "db:indexes": "node src/scripts/syncIndexes.js",
+    "db:rebuild": "node src/scripts/rebuildBalances.js",
+    "admin:create": "node src/scripts/admin.js create",
+    "admin:reset-password": "node src/scripts/admin.js reset-password",
+    "seed": "node src/scripts/seed.js",
+    "seed:reset": "node src/scripts/seed.js --reset"
+  },
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "classic-colour-admin": "file:../admin",
+    "cloudinary": "^2.11.0",
+    "compression": "^1.8.2",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.2",
+    "express": "^4.22.3",
+    "express-mongo-sanitize": "^2.2.0",
+    "express-rate-limit": "^8.7.0",
+    "helmet": "^8.3.0",
+    "hpp": "^0.2.3",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.10.0",
+    "morgan": "^1.12.1",
+    "multer": "^2.4.0",
+    "winston": "^3.19.0",
+    "xss": "^1.0.15",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}

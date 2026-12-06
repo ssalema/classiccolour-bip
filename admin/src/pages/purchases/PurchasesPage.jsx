@@ -1,0 +1,156 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Autocomplete, Box, Button, MenuItem, TextField } from '@mui/material';
+import { CircleDollarSign, HandCoins, Plus, RotateCcw, ShoppingCart, Wallet } from 'lucide-react';
+import { companyApi, purchaseApi } from '../../api/services';
+import { queryKeys } from '../../api/queryKeys';
+import { PageHeader } from '../../components/common/PageHeader';
+import { SearchField } from '../../components/common/SearchField';
+import { PaginationBar } from '../../components/common/PaginationBar';
+import { DateFilterBar } from '../../components/common/DateFilterBar';
+import { StatCard, StatGrid } from '../../components/common/StatCard';
+import { EmptyState } from '../../components/common/TableStates';
+import { useDebounce } from '../../hooks/useDebounce';
+import { usePermission } from '../../hooks/usePermission';
+import { P } from '../../config/permissions';
+import { PERIODS, ROUTES } from '../../config/constants';
+import { describePeriod, resolveDateRange } from '../../utils/dateRange';
+import { formatCurrency, formatNumber } from '../../utils/format';
+import { DataTable, ListToolbar, useClampPage, useListState, usePeriodParams, useQueryParam, useRawParam } from '../customers/ui';
+import { PurchaseMobileRow, purchaseColumns } from './purchaseColumns';
+
+const STATUSES = [
+  { value: 'all', label: 'All purchases' },
+  { value: 'paid', label: 'Paid' },
+  { value: 'partial', label: 'Partly paid' },
+  { value: 'unpaid', label: 'Unpaid' },
+  { value: 'cancelled', label: 'Cancelled' },
+];
+
+/** Company filter: searchable; the selected company is kept in the URL by id. */
+function CompanyFilter({ value, onChange }) {
+  const [text, setText] = useState('');
+  const search = useDebounce(text, 250);
+  const { data: options = [] } = useQuery({
+    queryKey: queryKeys.companies.options(search),
+    queryFn: () => companyApi.options(search).then((r) => r.data),
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
+  });
+  const { data: selected } = useQuery({
+    queryKey: queryKeys.companies.detail(value),
+    queryFn: () => companyApi.get(value).then((r) => r.data),
+    enabled: Boolean(value),
+    staleTime: 5 * 60_000,
+  });
+  return (
+    <Autocomplete
+      size="small"
+      sx={{ minWidth: 220, flex: 1 }}
+      options={options}
+      value={value ? selected ?? { _id: value, name: '' } : null}
+      onChange={(_, v) => onChange(v?._id ?? '')}
+      onInputChange={(_, v, reason) => reason === 'input' && setText(v)}
+      filterOptions={(x) => x}
+      isOptionEqualToValue={(a, b) => a._id === b._id}
+      getOptionLabel={(o) => o?.name ?? ''}
+      renderInput={(params) => <TextField {...params} label="Company" placeholder="All companies" />}
+    />
+  );
+}
+
+export default function PurchasesPage() {
+  const navigate = useNavigate();
+  const { can } = usePermission();
+  const list = useListState();
+  const [period, setPeriod] = usePeriodParams(PERIODS.MONTHLY);
+  const [status, setStatus] = useQueryParam('status', STATUSES.map((s) => s.value), 'all');
+  const [company, setCompany] = useRawParam('company');
+
+  const range = resolveDateRange(period);
+  const params = {
+    page: list.page,
+    limit: list.limit,
+    search: list.search,
+    status,
+    company,
+    from: range.from,
+    to: range.to,
+    summary: true,
+    sort: 'date',
+    order: 'desc',
+  };
+  const { data, isLoading, isFetching, error, refetch } = useQuery({
+    queryKey: queryKeys.purchases.list(params),
+    queryFn: () => purchaseApi.list(params),
+    placeholderData: keepPreviousData,
+  });
+  const rows = data?.data ?? [];
+  const meta = data?.meta;
+  const summary = meta?.summary;
+  useClampPage(meta, list.page, list.setPage);
+
+  const filtered = Boolean(list.search || company) || status !== 'all' || period.period !== PERIODS.MONTHLY;
+  const reset = () => navigate(ROUTES.PURCHASES, { replace: true });
+  const canManage = can(P.PURCHASES_MANAGE);
+
+  return (
+    <>
+      <PageHeader
+        title="Purchases"
+        subtitle={`Stock bought from suppliers · ${describePeriod(period)}`}
+        actions={canManage && (
+          <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => navigate(ROUTES.PURCHASE_CREATE)}>New purchase</Button>
+        )}
+      />
+
+      <Box sx={{ mb: 2.5 }}>
+        <DateFilterBar value={period} onChange={setPeriod}>
+          {filtered && <Button variant="text" startIcon={<RotateCcw size={16} />} onClick={reset}>Reset</Button>}
+        </DateFilterBar>
+      </Box>
+
+      <StatGrid>
+        <StatCard label="Total purchased" value={formatCurrency(summary?.totalAmount)} icon={ShoppingCart} loading={isLoading} />
+        <StatCard label="Paid" value={formatCurrency(summary?.paid)} icon={CircleDollarSign} tone="success" loading={isLoading} />
+        <StatCard label="Due to suppliers" value={formatCurrency(summary?.due)} icon={HandCoins} tone="error" loading={isLoading} helper={summary ? `${formatNumber(summary.unpaidCount)} not fully paid` : undefined} />
+        <StatCard label="Purchases" value={formatNumber(summary?.count)} icon={Wallet} tone="secondary" loading={isLoading} helper={describePeriod(period)} />
+      </StatGrid>
+
+      <DataTable
+        ariaLabel="Purchases"
+        columns={purchaseColumns()}
+        rows={rows}
+        loading={isLoading}
+        fetching={isFetching}
+        error={error}
+        onRetry={refetch}
+        onRowClick={(p) => navigate(ROUTES.purchaseDetail(p._id))}
+        rowLabel={(p) => `Open purchase ${p.purchaseNo}`}
+        minWidth={1080}
+        toolbar={
+          <ListToolbar>
+            <SearchField value={list.search} onSearch={list.setSearch} placeholder="Purchase no, invoice, company or product" sx={{ maxWidth: { md: 380 } }} />
+            <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', flex: { md: '0 1 520px' } }}>
+              <CompanyFilter value={company} onChange={setCompany} />
+              <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 160, flex: 1 }}>
+                {STATUSES.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
+              </TextField>
+            </Box>
+          </ListToolbar>
+        }
+        empty={
+          <EmptyState
+            icon={ShoppingCart}
+            title={filtered ? 'No purchases match' : 'No purchases this month'}
+            description={filtered ? 'Try another period, company or status.' : 'Record stock you buy from suppliers to keep inventory and costs up to date.'}
+            action={!filtered && canManage && <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => navigate(ROUTES.PURCHASE_CREATE)}>New purchase</Button>}
+          />
+        }
+        mobile={(p) => <PurchaseMobileRow p={p} />}
+        footer={<PaginationBar page={list.page} limit={list.limit} total={meta?.total ?? 0} onPageChange={list.setPage} onLimitChange={list.setLimit} disabled={isLoading} />}
+      />
+    </>
+  );
+}
