@@ -9,7 +9,7 @@ const refreshTokenSchema = new mongoose.Schema(
     expiresAt: { type: Date, required: true },
     revokedAt: { type: Date, default: null },
     replacedBy: { type: String, default: null },
-    // Login time of the session, carried through rotations to enforce SESSION_MAX_AGE.
+    // Login time of the session, carried through rotations to enforce the session cap.
     sessionStartedAt: { type: Date },
     // Times this revoked token was accepted in the rotation grace window (racing tabs).
     graceUses: { type: Number, default: 0 },

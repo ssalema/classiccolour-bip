@@ -10,7 +10,6 @@ import { env } from './config/env.js';
 import { httpLogStream } from './config/logger.js';
 import { API_PREFIX } from './constants/index.js';
 import { apiLimiter } from './middlewares/rateLimiters.js';
-import { httpsRedirect } from './middlewares/httpsRedirect.js';
 import { xssSanitizer } from './middlewares/sanitize.js';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
 import v1Routes from './routes/v1.js';
@@ -21,7 +20,6 @@ export function createApp() {
   app.disable('x-powered-by');
   // Correct client IPs behind a proxy; set TRUST_PROXY to match (see .env.example).
   app.set('trust proxy', env.trustProxy);
-  app.use(httpsRedirect);
 
   app.use(
     helmet({

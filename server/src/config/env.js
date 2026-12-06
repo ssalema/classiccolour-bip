@@ -31,6 +31,10 @@ const duration = z
 
 const durationToMs = (v) => Number(v.slice(0, -1)) * DURATION_UNITS_MS[v.slice(-1)];
 
+// Absolute cap on a login session: refreshing never keeps it alive past this.
+const SESSION_MAX_AGE_MS = 30 * DURATION_UNITS_MS.d;
+const BCRYPT_SALT_ROUNDS = 12;
+
 const envSchema = z
   .object({
     // Fail closed: a host that forgets NODE_ENV gets production behaviour, not debug output.
@@ -39,7 +43,6 @@ const envSchema = z
     CLIENT_URL: z.string().default('http://localhost:5173'),
     APP_TIMEZONE: z.string().default('Asia/Kolkata'),
     TRUST_PROXY: trustProxy,
-    FORCE_HTTPS: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 
     MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
 
@@ -47,9 +50,6 @@ const envSchema = z
     JWT_REFRESH_SECRET: secret('JWT_REFRESH_SECRET'),
     JWT_ACCESS_EXPIRES_IN: duration.default('15m'),
     JWT_REFRESH_EXPIRES_IN: duration.default('7d'),
-    // Absolute cap on a login session: refreshing never keeps it alive past this.
-    SESSION_MAX_AGE: duration.default('30d'),
-    BCRYPT_SALT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
     // Unset: "none" in production (panel and API are usually cross-site), "strict" elsewhere.
     COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).optional(),
 
@@ -62,9 +62,9 @@ const envSchema = z
     path: ['JWT_REFRESH_SECRET'],
     message: 'JWT_REFRESH_SECRET must differ from JWT_ACCESS_SECRET',
   })
-  .refine((e) => durationToMs(e.SESSION_MAX_AGE) >= durationToMs(e.JWT_REFRESH_EXPIRES_IN), {
-    path: ['SESSION_MAX_AGE'],
-    message: 'SESSION_MAX_AGE must be at least JWT_REFRESH_EXPIRES_IN',
+  .refine((e) => SESSION_MAX_AGE_MS >= durationToMs(e.JWT_REFRESH_EXPIRES_IN), {
+    path: ['JWT_REFRESH_EXPIRES_IN'],
+    message: 'JWT_REFRESH_EXPIRES_IN must not exceed the 30-day session cap',
   });
 
 // ADMIN_URL is accepted as an alias of CLIENT_URL.
@@ -89,7 +89,8 @@ export const env = Object.freeze({
   isProduction: raw.NODE_ENV === 'production',
   isDevelopment: raw.NODE_ENV === 'development',
   refreshTokenMs: durationToMs(raw.JWT_REFRESH_EXPIRES_IN),
-  sessionMaxAgeMs: durationToMs(raw.SESSION_MAX_AGE),
+  sessionMaxAgeMs: SESSION_MAX_AGE_MS,
+  bcryptSaltRounds: BCRYPT_SALT_ROUNDS,
   cookieSameSite: raw.COOKIE_SAMESITE ?? (raw.NODE_ENV === 'production' ? 'none' : 'strict'),
   // Default: one proxy in production, none elsewhere.
   trustProxy: raw.TRUST_PROXY ?? (raw.NODE_ENV === 'production' ? 1 : false),

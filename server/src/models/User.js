@@ -36,7 +36,7 @@ const userSchema = new mongoose.Schema(
 
 userSchema.pre('save', async function hashPassword() {
   if (!this.isModified('password')) return;
-  this.password = await bcrypt.hash(this.password, env.BCRYPT_SALT_ROUNDS);
+  this.password = await bcrypt.hash(this.password, env.bcryptSaltRounds);
   if (!this.isNew) this.passwordChangedAt = new Date();
 });
 

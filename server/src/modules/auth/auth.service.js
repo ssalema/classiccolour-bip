@@ -15,7 +15,7 @@ const ROTATION_GRACE_MS = 2 * 60 * 1000;
 const MAX_GRACE_USES = 5;
 
 // Dummy hash keeps login timing constant when the user does not exist.
-const dummyHash = bcrypt.hash(crypto.randomUUID(), env.BCRYPT_SALT_ROUNDS);
+const dummyHash = bcrypt.hash(crypto.randomUUID(), env.bcryptSaltRounds);
 
 const clientUserAgent = (meta) => meta.userAgent?.slice(0, 300) ?? '';
 const clientIp = (meta) => meta.ip?.slice(0, 60) ?? '';
@@ -26,7 +26,7 @@ function saveSession(user, meta, family, refreshToken, startedAt) {
     tokenHash: hashToken(refreshToken),
     family,
     sessionStartedAt: startedAt,
-    // Rotation never extends a session past SESSION_MAX_AGE.
+    // Rotation never extends a session past the session cap.
     expiresAt: new Date(Math.min(Date.now() + env.refreshTokenMs, startedAt.getTime() + env.sessionMaxAgeMs)),
     userAgent: clientUserAgent(meta),
     ip: clientIp(meta),
