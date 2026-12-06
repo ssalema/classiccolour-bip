@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
-import basicSsl from '@vitejs/plugin-basic-ssl';
 
 /** Public URL for link previews. A localhost URL is useless to WhatsApp & co., so it's ignored in production builds. */
 const resolveSiteUrl = (siteUrl, isBuild) =>
@@ -107,9 +106,6 @@ export default defineConfig(({ command, mode }) => {
       absoluteSocialUrls(resolveSiteUrl(env.VITE_SITE_URL, command === 'build')),
       contentSecurityPolicy(env.VITE_API_URL),
       preloadFonts(),
-      // DEV_HTTPS=true serves dev over a self-signed https cert, so phone-only
-      // browser APIs that need a secure context (the contacts picker) work on the LAN.
-      env.DEV_HTTPS === 'true' && basicSsl(),
     ].filter(Boolean),
     define: {
       // Identifies this build; data cached in the browser by an older build is discarded (api/queryPersistence.js).
@@ -128,7 +124,7 @@ export default defineConfig(({ command, mode }) => {
       // Same-origin proxy in development keeps the refresh cookie SameSite=Strict.
       proxy: {
         '/api': {
-          target: env.VITE_PROXY_TARGET || 'http://localhost:5000',
+          target: 'http://localhost:5000',
           changeOrigin: true,
         },
       },
