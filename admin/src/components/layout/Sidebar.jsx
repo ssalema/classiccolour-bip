@@ -35,7 +35,7 @@ const NAV_GROUPS = [
   },
   {
     label: 'System',
-    items: [{ label: 'Settings', to: ROUTES.SETTINGS, icon: Settings, perm: [P.SETTINGS_MANAGE, P.USERS_MANAGE, P.AUDIT_VIEW] }],
+    items: [{ label: 'Settings', to: ROUTES.SETTINGS, icon: Settings, perm: [P.SETTINGS_MANAGE, P.USERS_MANAGE] }],
   },
 ];
 
@@ -81,7 +81,7 @@ export function Sidebar({ onNavigate }) {
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', bgcolor: brand.dark, color: onBrand.text }}>
       <Box sx={{ px: 2.5, pt: 2.5, pb: 1.5 }}>
         <Box sx={{ bgcolor: 'common.white', borderRadius: radius.lg, px: 1.25, py: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 64 }}>
-          <BrandLogo height={50} />
+          <BrandLogo height={52} sx={{ transform: 'scale(1.2)' }} />
         </Box>
       </Box>
 
@@ -102,7 +102,7 @@ export function Sidebar({ onNavigate }) {
 
       <Box sx={{ px: 3, py: 2, borderTop: 1, borderColor: onBrand.divider }}>
         <Typography variant="caption" sx={{ color: onBrand.textSubtle, display: 'block', lineHeight: 1.4 }}>
-          {siteName || 'Classic Colour'} · Billing, Purchase & Inventory
+          {siteName || 'Classic Colour'} - Billing, Purchase & Inventory
         </Typography>
       </Box>
     </Box>

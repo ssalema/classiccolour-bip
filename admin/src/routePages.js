@@ -6,6 +6,7 @@ export const pages = {
   bills: () => import('./pages/bills/BillsPage'),
   billEditor: () => import('./pages/bills/BillEditorPage'),
   billDetail: () => import('./pages/bills/BillDetailPage'),
+  billRecycleBin: () => import('./pages/bills/BillRecycleBinPage'),
   customers: () => import('./pages/customers/CustomersPage'),
   customerDetail: () => import('./pages/customers/CustomerDetailPage'),
   purchases: () => import('./pages/purchases/PurchasesPage'),
@@ -16,7 +17,6 @@ export const pages = {
   products: () => import('./pages/products/ProductsPage'),
   productDetail: () => import('./pages/products/ProductDetailPage'),
   settings: () => import('./pages/settings/SettingsPage'),
-  profile: () => import('./pages/settings/ProfilePage'),
   notFound: () => import('./pages/NotFoundPage'),
 };
 
@@ -24,6 +24,7 @@ const PRELOADS = [
   [/^\/login\/?$/, [pages.login]],
   [/^\/dashboard\/billing\/?$/, [pages.billingDashboard]],
   [/^\/dashboard\/purchase\/?$/, [pages.purchaseDashboard]],
+  [/^\/bills\/recycle-bin\/?$/, [pages.billRecycleBin]],
   [/^\/bills\/new\/?$/, [pages.billEditor]],
   [/^\/bills\/[^/]+\/edit\/?$/, [pages.billEditor]],
   [/^\/bills\/[^/]+\/?$/, [pages.billDetail]],
@@ -39,7 +40,6 @@ const PRELOADS = [
   [/^\/products\/?$/, [pages.products]],
   [/^\/products\/[^/]+\/?$/, [pages.productDetail]],
   [/^\/settings\/?$/, [pages.settings]],
-  [/^\/profile\/?$/, [pages.profile]],
 ];
 
 /** Preloads page chunks for the opened URL in parallel with the session refresh. */

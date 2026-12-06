@@ -21,6 +21,12 @@ export const UPLOAD = Object.freeze({
 
 export const SETTINGS_KEY = 'site';
 
+/** Business phone numbers that can be saved in settings (all print on bills). */
+export const MAX_CONTACT_NUMBERS = 5;
+
+/** Deleted bills stay in the recycle bin this long, then MongoDB removes them. */
+export const BILL_RETENTION_DAYS = 30;
+
 /** Units a product can be measured in. Pieces must be whole numbers. */
 export const UNITS = Object.freeze({ LITRE: 'L', KILOGRAM: 'KG', PIECE: 'PCS' });
 export const UNIT_VALUES = Object.values(UNITS);
@@ -39,18 +45,15 @@ export const PAYMENT_KIND = Object.freeze({
 
 export const PAYMENT_STATUS = Object.freeze({ PAID: 'paid', PARTIAL: 'partial', UNPAID: 'unpaid' });
 
-export const DOC_STATUS = Object.freeze({ ACTIVE: 'active', CANCELLED: 'cancelled' });
-
 export const STOCK_LEVEL = Object.freeze({ OK: 'ok', LOW: 'low', OUT: 'out' });
 
 export const MOVEMENT_TYPES = Object.freeze([
   'opening',
   'purchase',
   'purchase_edit',
-  'purchase_cancel',
+  'purchase_delete',
   'sale',
   'sale_edit',
-  'sale_cancel',
   'adjustment',
 ]);
 

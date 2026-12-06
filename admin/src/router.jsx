@@ -4,7 +4,7 @@ import { AppLayout } from './components/layout/AppLayout';
 import { GuestRoute, HomeRedirect, ProtectedRoute, RequirePermission } from './components/guards/RouteGuards';
 import { RouteError } from './components/common/RouteError';
 import {
-  DashboardSkeleton, DetailPageSkeleton, EditorPageSkeleton, ListPageSkeleton, LoginSkeleton, ProfilePageSkeleton,
+  DashboardSkeleton, DetailPageSkeleton, EditorPageSkeleton, ListPageSkeleton, LoginSkeleton,
   SettingsPageSkeleton, SimplePageSkeleton,
 } from './components/common/Skeletons';
 import { P } from './config/permissions';
@@ -16,6 +16,7 @@ const PurchaseDashboardPage = lazy(pages.purchaseDashboard);
 const BillsPage = lazy(pages.bills);
 const BillEditorPage = lazy(pages.billEditor);
 const BillDetailPage = lazy(pages.billDetail);
+const BillRecycleBinPage = lazy(pages.billRecycleBin);
 const CustomersPage = lazy(pages.customers);
 const CustomerDetailPage = lazy(pages.customerDetail);
 const PurchasesPage = lazy(pages.purchases);
@@ -26,7 +27,6 @@ const CompanyDetailPage = lazy(pages.companyDetail);
 const ProductsPage = lazy(pages.products);
 const ProductDetailPage = lazy(pages.productDetail);
 const SettingsPage = lazy(pages.settings);
-const ProfilePage = lazy(pages.profile);
 const NotFoundPage = lazy(pages.notFound);
 
 preloadRoute(window.location.pathname);
@@ -68,6 +68,7 @@ export const router = createBrowserRouter([
               { path: 'dashboard/billing', element: page(<BillingDashboardPage />, DashboardSkeleton, [P.BILLING_DASHBOARD]) },
               { path: 'dashboard/purchase', element: page(<PurchaseDashboardPage />, DashboardSkeleton, [P.PURCHASE_DASHBOARD]) },
               { path: 'bills', element: page(<BillsPage />, ListPageSkeleton, [P.BILLS_VIEW]) },
+              { path: 'bills/recycle-bin', element: page(<BillRecycleBinPage />, ListPageSkeleton, [P.BILLS_DELETE]) },
               { path: 'bills/new', element: page(<BillEditorPage key="new" />, EditorPageSkeleton, [P.BILLS_CREATE]) },
               { path: 'bills/:id', element: page(<BillDetailPage />, DetailPageSkeleton, [P.BILLS_VIEW]) },
               { path: 'bills/:id/edit', element: page(<EditBillRoute />, EditorPageSkeleton, [P.BILLS_EDIT]) },
@@ -81,8 +82,7 @@ export const router = createBrowserRouter([
               { path: 'companies/:id', element: page(<CompanyDetailPage />, DetailPageSkeleton, [P.COMPANIES_VIEW]) },
               { path: 'products', element: page(<ProductsPage />, ListPageSkeleton, [P.PRODUCTS_VIEW]) },
               { path: 'products/:id', element: page(<ProductDetailPage />, DetailPageSkeleton, [P.PRODUCTS_VIEW]) },
-              { path: 'settings', element: page(<SettingsPage />, SettingsPageSkeleton, [P.SETTINGS_MANAGE, P.USERS_MANAGE, P.AUDIT_VIEW]) },
-              { path: 'profile', element: page(<ProfilePage />, ProfilePageSkeleton) },
+              { path: 'settings', element: page(<SettingsPage />, SettingsPageSkeleton, [P.SETTINGS_MANAGE, P.USERS_MANAGE]) },
               { path: '*', element: page(<NotFoundPage />, SimplePageSkeleton) },
             ],
           },

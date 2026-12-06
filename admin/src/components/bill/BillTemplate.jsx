@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { amountInWords } from '../../utils/amountInWords';
 import { formatAmount, formatChallanDate, formatNumber, formatPhone, roundMoney } from '../../utils/format';
 import { A5_ITEM_LIMIT } from '../../config/constants';
@@ -51,7 +52,6 @@ export function normalizeBill(bill) {
     advanceApplied: Number(bill.advanceApplied) || 0,
     balanceDue: bill.balanceDue ?? total,
     notes: bill.notes ?? '',
-    cancelled: bill.status === 'cancelled',
     saved: Boolean(bill._id),
   };
 }
@@ -63,23 +63,43 @@ function chunk(items, size) {
   return pages;
 }
 
-function Header({ business, print, logoUrl }) {
-  const contacts = [business.contactNumber, business.alternateNumber].filter(Boolean).map((n) => formatPhone(n) || n);
+function Header({ business, print, logoUrl, pageLabel }) {
+  // Every saved number prints, so adding or removing one in Settings changes the next bill printed.
+  const numbers = business.contactNumbers ?? [business.contactNumber, business.alternateNumber];
+  const contacts = numbers.filter(Boolean).map((n) => formatPhone(n) || n);
+  const showLogo = print.showLogo && logoUrl;
   return (
     <header className="bl-head">
-      {print.showLogo && logoUrl && <img className="bl-logo" src={logoUrl} alt="" crossOrigin="anonymous" />}
+      <div className="bl-title-row">
+        {pageLabel && <span className="bl-page-no">{pageLabel}</span>}
+        <span className="bl-title">BILL</span>
+        {print.showContact && (contacts.length > 0 || business.email) && (
+          <span className="bl-head-contact">
+            {contacts.length > 0 && (
+              <>
+                <span className="bl-label">Contact:</span>{' '}
+                <span className="bl-value">
+                  {contacts.map((c, i) => (
+                    <Fragment key={c}>
+                      {i > 0 && ' / '}
+                      <span className="bl-head-phone">{c}</span>
+                    </Fragment>
+                  ))}
+                </span>
+              </>
+            )}
+            {business.email && <span className="bl-head-email">{business.email}</span>}
+          </span>
+        )}
+      </div>
       <div className="bl-biz">
-        <div className="bl-biz-name">{business.siteName || 'Classic Colour'}</div>
+        {showLogo ? (
+          <img className="bl-logo" src={logoUrl} alt={business.siteName || 'Classic Colour'} crossOrigin="anonymous" />
+        ) : (
+          <div className="bl-biz-name">{business.siteName || 'Classic Colour'}</div>
+        )}
         {print.showTagline && business.tagline && <div className="bl-tagline">{business.tagline}</div>}
         {print.showAddress && business.address && <div className="bl-biz-line">{business.address}</div>}
-        {print.showContact && (contacts.length > 0 || business.email) && (
-          <div className="bl-biz-line">
-            {contacts.length > 0 && <>Ph: {contacts.join(' / ')}</>}
-            {contacts.length > 0 && business.email && ' · '}
-            {business.email}
-          </div>
-        )}
-        {print.showGstin && business.gstin && <div className="bl-biz-line">GSTIN: {business.gstin}</div>}
       </div>
     </header>
   );
@@ -87,7 +107,7 @@ function Header({ business, print, logoUrl }) {
 
 /**
  * The A5 bill, one `.bl-page` per A5_ITEM_LIMIT rows; totals print on the last page.
- * `business` = settings (siteName, tagline, address, contactNumber, alternateNumber, email, gstin, billing, print).
+ * `business` = settings (siteName, tagline, address, contactNumbers, email, gstin, billing, print).
  */
 export function BillSheet({ bill, business = {}, logoUrl = '' }) {
   const data = normalizeBill(bill);
@@ -103,48 +123,46 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
         const filler = pages.length === 1 ? Math.max(0, MIN_ROWS - rows.length) : 0;
         return (
           <div className="bl-page" key={pageIndex}>
-            {data.cancelled && (
-              <div className="bl-watermark" aria-hidden="true">
-                <span>CANCELLED</span>
-              </div>
-            )}
-            <Header business={business} print={print} logoUrl={logoUrl} />
-
-            <div className="bl-title-row">
-              <span className="bl-title">BILL</span>
-              {pages.length > 1 && <span className="bl-page-no">Page {pageIndex + 1} of {pages.length}</span>}
-            </div>
+            <Header
+              business={business}
+              print={print}
+              logoUrl={logoUrl}
+              pageLabel={pages.length > 1 ? `Page ${pageIndex + 1} of ${pages.length}` : ''}
+            />
 
             <div className="bl-meta">
               <div className="bl-meta-row">
-                <span className="bl-label">Customer:</span>
-                <span className="bl-value">{data.customerName || '—'}</span>
-              </div>
-              <div className="bl-meta-row bl-right">
                 <span className="bl-label">Bill No:</span>
-                <span className="bl-value">{data.billNo || '—'}</span>
-              </div>
-              <div className="bl-meta-row">
-                <span className="bl-label">Mobile:</span>
-                <span className="bl-value">{formatPhone(data.customerPhone) || '—'}</span>
+                <span className="bl-value">{data.billNo || 'NA'}</span>
               </div>
               <div className="bl-meta-row bl-right">
                 <span className="bl-label">Date:</span>
-                <span className="bl-value">{formatChallanDate(data.date) || '—'}</span>
+                <span className="bl-value">{formatChallanDate(data.date) || 'NA'}</span>
               </div>
+              <div className="bl-meta-row">
+                <span className="bl-label">Customer:</span>
+                <span className="bl-value">{data.customerName || 'NA'}</span>
+              </div>
+              <div className="bl-meta-row bl-right">
+                <span className="bl-label">Contact:</span>
+                <span className="bl-value">{formatPhone(data.customerPhone) || 'NA'}</span>
+              </div>
+              {(data.deliveryName || data.deliveryPhone) && (
+                <>
+                  <div className="bl-meta-row">
+                    <span className="bl-label">Delivery person:</span>
+                    <span className="bl-value">{data.deliveryName || 'NA'}</span>
+                  </div>
+                  <div className="bl-meta-row bl-right">
+                    <span className="bl-label">Delivery contact:</span>
+                    <span className="bl-value">{formatPhone(data.deliveryPhone) || 'NA'}</span>
+                  </div>
+                </>
+              )}
               {data.customerAddress && (
                 <div className="bl-meta-row" style={{ gridColumn: '1 / -1' }}>
                   <span className="bl-label">Address:</span>
                   <span className="bl-value">{data.customerAddress}</span>
-                </div>
-              )}
-              {(data.deliveryName || data.deliveryPhone) && (
-                <div className="bl-meta-row" style={{ gridColumn: '1 / -1' }}>
-                  <span className="bl-label">Delivery by:</span>
-                  <span className="bl-value">
-                    {data.deliveryName}
-                    {data.deliveryPhone && ` (${formatPhone(data.deliveryPhone)})`}
-                  </span>
                 </div>
               )}
             </div>
@@ -152,7 +170,7 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
             <table className="bl-table">
               <thead>
                 <tr>
-                  <th className="bl-col-sr">Sr</th>
+                  <th className="bl-col-sr">Sr. No.</th>
                   <th className="bl-desc">Description</th>
                   <th className="bl-col-qty">Qty</th>
                   <th className="bl-col-rate">Rate</th>
@@ -171,7 +189,7 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                       {item.unit ? ` ${item.unit}` : ''}
                     </td>
                     <td className="bl-col-rate">{formatAmount(item.rate)}</td>
-                    <td className="bl-col-disc">{item.discountPercent ? formatNumber(item.discountPercent) : '—'}</td>
+                    <td className="bl-col-disc">{item.discountPercent ? formatNumber(item.discountPercent) : 'NA'}</td>
                     <td className="bl-col-amount">{formatAmount(item.amount)}</td>
                   </tr>
                 ))}
@@ -215,7 +233,7 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                       <span>Total</span>
                       <span>₹ {formatAmount(data.total)}</span>
                     </div>
-                    {print.showPaymentDetails && data.saved && !data.cancelled && (
+                    {print.showPaymentDetails && data.saved && (
                       <>
                         {data.advanceApplied > 0 && (
                           <div className="bl-total-row">
@@ -240,6 +258,7 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                   <div>
                     {billing.footerMessage && <div className="bl-footer-msg">{billing.footerMessage}</div>}
                     {billing.terms && <div className="bl-terms">{billing.terms}</div>}
+                    {print.showGstin && business.gstin && <div className="bl-gstin">GSTIN: {business.gstin}</div>}
                   </div>
                   {print.showSignature && (
                     <div className="bl-sign">

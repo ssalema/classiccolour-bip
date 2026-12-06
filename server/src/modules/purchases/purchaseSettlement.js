@@ -1,6 +1,5 @@
 import { Purchase } from '../../models/Purchase.js';
 import { SupplierPayment } from '../../models/SupplierPayment.js';
-import { DOC_STATUS } from '../../constants/index.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { paymentStatusOf, roundMoney } from '../../utils/money.js';
 import { createdByFields } from '../../services/audit.js';
@@ -17,7 +16,7 @@ export async function settlePurchase(purchase, amount, session) {
   if (balanceDue < -0.004) throw ApiError.badRequest(`Payment is more than the ₹${purchase.balanceDue} due on ${purchase.purchaseNo}`);
   if (paidAmount < -0.004) throw ApiError.badRequest('Paid amount cannot go below zero');
   const updated = await Purchase.findOneAndUpdate(
-    { _id: purchase._id, status: DOC_STATUS.ACTIVE, paidAmount: purchase.paidAmount, total: purchase.total },
+    { _id: purchase._id, paidAmount: purchase.paidAmount, total: purchase.total },
     { $set: { paidAmount, balanceDue, paymentStatus: paymentStatusOf(purchase.total, balanceDue) } },
     { returnDocument: 'after', session, timestamps: false },
   ).lean();
@@ -27,7 +26,7 @@ export async function settlePurchase(purchase, amount, session) {
 
 /** Spreads a payment to a supplier over their unpaid purchases, oldest first. */
 export async function allocateSupplierOldestFirst(companyId, amount, session) {
-  const open = await Purchase.find({ company: companyId, status: DOC_STATUS.ACTIVE, balanceDue: { $gt: 0 } })
+  const open = await Purchase.find({ company: companyId, balanceDue: { $gt: 0 } })
     .sort({ date: 1, _id: 1 })
     .select('purchaseNo invoiceNo total paidAmount balanceDue')
     .session(session)

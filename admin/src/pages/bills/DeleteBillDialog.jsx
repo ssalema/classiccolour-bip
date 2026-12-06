@@ -5,23 +5,32 @@ import { z } from 'zod';
 import {
   Alert, Dialog, DialogContent, DialogTitle, FormControl, FormControlLabel, FormLabel, MenuItem, Radio, RadioGroup, TextField, Typography,
 } from '@mui/material';
-import { PAYMENT_MODES, PAYMENT_MODE_LABELS } from '../../config/constants';
+import { useApiMutation } from '../../hooks/useApiMutation';
+import { billApi } from '../../api/services';
+import { BILL_RETENTION_DAYS, PAYMENT_MODES, PAYMENT_MODE_LABELS } from '../../config/constants';
 import { formatCurrency } from '../../utils/format';
 import { applyServerErrors } from '../../utils/errors';
 import { DialogCloseButton } from '../../components/common/DialogCloseButton';
 import { DialogFooter } from '../../components/common/DialogFooter';
 
 const schema = z.object({
-  reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(300, 'Keep it under 300 characters'),
   refundTo: z.enum(['advance', 'cash']),
   refundMode: z.enum(PAYMENT_MODES),
 });
 
-const defaults = { reason: '', refundTo: 'advance', refundMode: 'cash' };
+const defaults = { refundTo: 'advance', refundMode: 'cash' };
 
-/** Cancel a bill: stock comes back, and money already paid goes to the customer's advance or back in hand. */
-export function CancelBillDialog({ open, onClose, bill, onSubmit }) {
-  const { control, register, handleSubmit, reset, setError, formState: { errors, isSubmitting } } = useForm({
+/**
+ * Moves a bill to the recycle bin. Money already paid goes to the customer's advance or back in hand;
+ * stock sold on the bill is not returned to inventory. A restored bill comes back unpaid.
+ * `bill` is a list row or a full bill; null keeps the dialog closed.
+ */
+export function DeleteBillDialog({ bill, onClose, onDeleted }) {
+  const open = Boolean(bill);
+  const mutation = useApiMutation((body) => billApi.remove(bill._id, body), {
+    onSuccess: (response) => onDeleted?.(response),
+  });
+  const { control, handleSubmit, reset, setError, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(schema),
     defaultValues: defaults,
   });
@@ -32,11 +41,12 @@ export function CancelBillDialog({ open, onClose, bill, onSubmit }) {
   }, [open, reset]);
 
   const paid = (bill?.paidAmount ?? 0) + (bill?.advanceApplied ?? 0);
-  const hasStockRows = (bill?.items ?? []).some((i) => i.product);
+  // List rows carry no items: assume stock rows exist rather than stay silent.
+  const hasStockRows = Array.isArray(bill?.items) ? bill.items.some((i) => i.product) : true;
 
   const submit = handleSubmit(async (values) => {
     try {
-      await onSubmit(values);
+      await mutation.mutateAsync(values);
       onClose();
     } catch (error) {
       applyServerErrors(error, setError);
@@ -46,26 +56,16 @@ export function CancelBillDialog({ open, onClose, bill, onSubmit }) {
   return (
     <Dialog open={open} onClose={isSubmitting ? undefined : onClose} maxWidth="xs" fullWidth component="form" onSubmit={submit} noValidate>
       <DialogTitle sx={{ pr: 7 }}>
-        Cancel bill {bill?.billNo}
+        Delete bill {bill?.billNo}?
         <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 400, mt: 0.25 }}>
-          The bill stays on record, marked cancelled. This can&apos;t be undone.
+          It moves to the recycle bin for {BILL_RETENTION_DAYS} days. A restored bill comes back unpaid.
         </Typography>
       </DialogTitle>
       <DialogCloseButton onClose={onClose} disabled={isSubmitting} />
       <DialogContent sx={{ display: 'grid', gap: 2, pt: '8px !important' }}>
         {hasStockRows && (
-          <Alert severity="info" variant="outlined">Stock for the products on this bill will be returned to inventory.</Alert>
+          <Alert severity="info" variant="outlined">Stock sold on this bill will not be returned to inventory.</Alert>
         )}
-        <TextField
-          label="Reason"
-          autoFocus
-          required
-          multiline
-          minRows={2}
-          {...register('reason')}
-          error={Boolean(errors.reason)}
-          helperText={errors.reason?.message ?? 'Shown in the bill history'}
-        />
         {paid > 0 && (
           <>
             <Controller
@@ -95,7 +95,7 @@ export function CancelBillDialog({ open, onClose, bill, onSubmit }) {
           </>
         )}
       </DialogContent>
-      <DialogFooter submit color="error" confirmLabel="Cancel bill" loading={isSubmitting} />
+      <DialogFooter submit color="error" confirmLabel="Delete bill" loading={isSubmitting} />
     </Dialog>
   );
 }

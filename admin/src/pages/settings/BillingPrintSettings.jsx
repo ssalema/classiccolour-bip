@@ -110,7 +110,7 @@ export function BillingPrintSettings({ settings }) {
               <Typography variant="h6" sx={{ fontVariantNumeric: 'tabular-nums', color: 'primary.main' }}>{preview}</Typography>
             </Box>
             <Box sx={{ textAlign: { sm: 'right' } }}>
-              <Typography variant="caption" color="text.secondary">Financial year {numbering.financialYear ?? '—'}</Typography>
+              <Typography variant="caption" color="text.secondary">Financial year {numbering.financialYear ?? 'NA'}</Typography>
               <Typography variant="body2" sx={{ fontWeight: 600 }}>{formatNumber(numbering.billsThisYear ?? 0)} bills so far</Typography>
             </Box>
           </Box>

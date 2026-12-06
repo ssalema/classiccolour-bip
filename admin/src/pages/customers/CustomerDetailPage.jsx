@@ -24,6 +24,9 @@ import { LEDGER_KIND_LABELS, PAYMENT_MODE_LABELS, ROUTES } from '../../config/co
 import { cardPadding } from '../../theme/theme';
 import { EMPTY_VALUE, formatCurrency, formatDate, formatNumber, formatPhone, initials } from '../../utils/format';
 import { getErrorMessage } from '../../utils/errors';
+import { useBillActions } from '../../hooks/useBillActions';
+import { BillRowActions } from '../../components/bill/BillRowActions';
+import { DeleteBillDialog } from '../bills/DeleteBillDialog';
 import { CustomerFormDialog } from './CustomerFormDialog';
 import { DataTable, Field, Money, Stat, useQueryParam } from './ui';
 
@@ -33,6 +36,9 @@ function BillsTab({ customerId }) {
   const navigate = useNavigate();
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const actions = useBillActions();
+  const [toDelete, setToDelete] = useState(null);
+  const rowActions = (b) => <BillRowActions bill={b} actions={actions} onDelete={setToDelete} />;
   const params = { customer: customerId, page, limit, sort: 'date', order: 'desc' };
   const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: queryKeys.bills.list(params),
@@ -45,10 +51,12 @@ function BillsTab({ customerId }) {
     { key: 'date', label: 'Date', render: (b) => formatDate(b.date), sx: { whiteSpace: 'nowrap' } },
     { key: 'total', label: 'Total', align: 'right', render: (b) => <Money value={b.total} strong /> },
     { key: 'paid', label: 'Paid', align: 'right', render: (b) => <Money value={(b.paidAmount ?? 0) + (b.advanceApplied ?? 0)} /> },
-    { key: 'due', label: 'Due', align: 'right', render: (b) => <Money value={b.status === 'cancelled' ? 0 : b.balanceDue} tone="due" /> },
-    { key: 'status', label: 'Status', render: (b) => <PaymentStatusChip status={b.paymentStatus} cancelled={b.status === 'cancelled'} /> },
+    { key: 'due', label: 'Due', align: 'right', render: (b) => <Money value={b.balanceDue} tone="due" /> },
+    { key: 'status', label: 'Status', render: (b) => <PaymentStatusChip status={b.paymentStatus} /> },
+    { key: 'actions', label: 'Actions', align: 'right', render: rowActions },
   ];
   return (
+    <>
     <DataTable
       ariaLabel="Customer bills"
       columns={columns}
@@ -59,24 +67,29 @@ function BillsTab({ customerId }) {
       onRetry={refetch}
       onRowClick={(b) => navigate(ROUTES.billDetail(b._id))}
       rowLabel={(b) => `Open bill ${b.billNo}`}
-      minWidth={680}
+      minWidth={820}
       empty={<EmptyState icon={ReceiptText} title="No bills yet" description="Bills for this customer will appear here." />}
       mobile={(b) => (
+        <>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
           <Box>
             <Typography variant="body2" sx={{ fontWeight: 600, color: 'primary.main' }}>{b.billNo}</Typography>
-            <Typography variant="caption" color="text.secondary">{formatDate(b.date)} · Due <Money value={b.status === 'cancelled' ? 0 : b.balanceDue} tone="due" /></Typography>
+            <Typography variant="caption" color="text.secondary">{formatDate(b.date)} · Due <Money value={b.balanceDue} tone="due" /></Typography>
           </Box>
           <Box sx={{ textAlign: 'right' }}>
             <Money value={b.total} strong />
-            <Box sx={{ mt: 0.5 }}><PaymentStatusChip status={b.paymentStatus} cancelled={b.status === 'cancelled'} /></Box>
+            <Box sx={{ mt: 0.5 }}><PaymentStatusChip status={b.paymentStatus} /></Box>
           </Box>
         </Box>
+        <Box sx={{ mt: 1 }}>{rowActions(b)}</Box>
+        </>
       )}
       footer={data?.meta?.total > PAGE_SIZE && (
         <PaginationBar page={page} limit={limit} total={data.meta.total} onPageChange={setPage} onLimitChange={(l) => { setLimit(l); setPage(1); }} />
       )}
     />
+    <DeleteBillDialog bill={toDelete} onClose={() => setToDelete(null)} />
+    </>
   );
 }
 

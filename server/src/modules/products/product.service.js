@@ -13,7 +13,6 @@ import { runInTransaction, isDuplicateKey } from '../../services/transaction.js'
 import { applyStockChanges, assertQtyFitsUnit, formatQty } from '../../services/inventory.js';
 import { audit, createdByFields } from '../../services/audit.js';
 import { invalidateCache } from '../../services/cache.js';
-import { getSettingsDoc } from '../settings/setting.service.js';
 
 const LIST_FIELDS = 'name unit stock stockLevel lowStockThreshold purchasePrice sellingPrice image isActive lastPurchaseAt createdAt updatedAt';
 
@@ -78,9 +77,6 @@ export async function getProduct(id) {
 
 export async function createProduct({ openingStock, ...body }, ctx) {
   assertQtyFitsUnit(openingStock, body.unit, 'Opening stock');
-  if (body.lowStockThreshold === undefined) {
-    body.lowStockThreshold = (await getSettingsDoc()).inventory?.defaultLowStockThreshold ?? 5;
-  }
   if (await Product.exists({ name: body.name }).collation({ locale: 'en', strength: 2 })) throw nameTaken();
 
   try {
@@ -219,7 +215,6 @@ export async function removeProductImage(id, ctx) {
 
 /** Manual stock correction (damage, count difference, opening balance fix). Always needs a reason. */
 export async function adjustStock(id, { mode, qty, reason }, ctx) {
-  const settings = await getSettingsDoc();
   const result = await runInTransaction(async (session) => {
     const product = await Product.findById(id).select('name unit stock').session(session).lean();
     if (!product) throw ApiError.notFound('Product not found');
@@ -232,7 +227,7 @@ export async function adjustStock(id, { mode, qty, reason }, ctx) {
 
     const updated = await applyStockChanges(
       [{ product: id, qty: delta }],
-      { type: 'adjustment', note: reason, ctx, allowNegative: Boolean(settings.inventory?.allowNegativeStock) },
+      { type: 'adjustment', note: reason, ctx },
       session,
     );
     const after = updated.get(String(id));

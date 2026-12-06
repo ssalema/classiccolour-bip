@@ -8,8 +8,8 @@ import { audit } from '../../services/audit.js';
 
 const PUBLIC_FIELDS = ['siteName', 'tagline', 'logo', 'favicon', 'updatedAt'];
 const PRIVATE_FIELDS = [
-  'siteName', 'tagline', 'contactNumber', 'alternateNumber', 'email', 'address', 'gstin',
-  'logo', 'favicon', 'billing', 'print', 'inventory', 'updatedAt',
+  'siteName', 'tagline', 'contactNumbers', 'email', 'address', 'gstin',
+  'logo', 'favicon', 'billing', 'print', 'updatedAt',
 ];
 
 const imageUrl = (asset) => ({ url: asset?.url ?? '' });
@@ -28,12 +28,19 @@ function remember(doc) {
   return doc;
 }
 
+/** Documents saved before contactNumbers existed keep their numbers in contactNumber / alternateNumber. */
+function withContactNumbers(doc) {
+  const { contactNumber, alternateNumber, ...rest } = doc;
+  const numbers = doc.contactNumbers?.length ? doc.contactNumbers : [contactNumber, alternateNumber].filter(Boolean);
+  return { ...rest, contactNumbers: numbers };
+}
+
 /** The full settings document (lean), with schema defaults filled in. */
 export function getSettingsDoc() {
   if (cache && cache.expiresAt > Date.now()) return cache.promise;
   const promise = Setting.findOne({ key: SETTINGS_KEY })
     .lean()
-    .then(async (doc) => (doc ? Setting.hydrate(doc).toObject() : (await Setting.getSingleton()).toObject()));
+    .then(async (doc) => withContactNumbers(doc ? Setting.hydrate(doc).toObject() : (await Setting.getSingleton()).toObject()));
   cache = { promise, expiresAt: Date.now() + CACHE_TTL_MS };
   promise.catch(() => cache?.promise === promise && (cache = null));
   return promise;
@@ -85,8 +92,10 @@ export async function updateSettings(body, ctx) {
   const { nextNumber, ...billing } = body.billing ?? {};
   const update = toSetPaths({ ...body, billing });
   await Setting.getSingleton();
-  const doc = await Setting.findOneAndUpdate({ key: SETTINGS_KEY }, { $set: update }, { returnDocument: 'after', runValidators: true });
-  remember(doc.toObject());
+  // Once the list is saved, the legacy single fields are dropped so they cannot reappear.
+  const unset = 'contactNumbers' in update ? { $unset: { contactNumber: 1, alternateNumber: 1 } } : {};
+  const doc = await Setting.findOneAndUpdate({ key: SETTINGS_KEY }, { $set: update, ...unset }, { returnDocument: 'after', runValidators: true });
+  remember(withContactNumbers(doc.toObject()));
 
   if (nextNumber) {
     const context = numberContext(await billNumbering(), new Date());

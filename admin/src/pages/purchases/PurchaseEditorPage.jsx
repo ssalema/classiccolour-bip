@@ -260,7 +260,7 @@ function Editor({ purchase }) {
         subtitle={isEdit ? purchase.companyName : 'Record stock received from a supplier.'}
         actions={
           <>
-            <Button component={RouterLink} to={back} variant="outlined" startIcon={<ArrowLeft size={18} />}>Cancel</Button>
+            <Button component={RouterLink} to={back} variant="outlined" startIcon={<ArrowLeft size={18} />}>Back</Button>
             <Button type="submit" variant="contained" disabled={isSubmitting} startIcon={isSubmitting ? <CircularProgress size={16} color="inherit" /> : <Save size={18} />}>
               {isEdit ? 'Save changes' : 'Save purchase'}
             </Button>
@@ -431,15 +431,5 @@ export default function PurchaseEditorPage() {
   if (!id) return <Editor />;
   if (isLoading) return <EditorPageSkeleton />;
   if (error) return <Card><ErrorState message={getErrorMessage(error)} onRetry={refetch} /></Card>;
-  if (data.status === 'cancelled') {
-    return (
-      <Card>
-        <ErrorState title="This purchase is cancelled" message="Cancelled purchases cannot be edited." />
-        <Box sx={{ textAlign: 'center', pb: 4 }}>
-          <Button component={RouterLink} to={ROUTES.purchaseDetail(id)} variant="outlined" startIcon={<ArrowLeft size={18} />}>Back to purchase</Button>
-        </Box>
-      </Card>
-    );
-  }
   return <Editor purchase={data} />;
 }

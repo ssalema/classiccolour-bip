@@ -15,7 +15,7 @@ const statsSchema = new mongoose.Schema(
 const customerSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, minlength: 1, maxlength: 120 },
-    // 10-digit local mobile number: the customer's identity at the counter.
+    // 10-digit local contact number: the customer's identity at the counter.
     phone: { type: String, required: true, trim: true, match: /^\d{10}$/ },
     address: { type: String, trim: true, maxlength: 300, default: '' },
     notes: { type: String, trim: true, maxlength: 300, default: '' },

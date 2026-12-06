@@ -21,7 +21,7 @@ import { Bill } from '../models/Bill.js';
 import { Product } from '../models/Product.js';
 import { Purchase } from '../models/Purchase.js';
 import { SETTINGS_KEY } from '../constants/index.js';
-import { createBillSchema, billPaymentSchema, cancelBillSchema } from '../modules/bills/bill.validation.js';
+import { createBillSchema, billPaymentSchema, deleteBillSchema } from '../modules/bills/bill.validation.js';
 import { createProductSchema, adjustStockSchema } from '../modules/products/product.validation.js';
 import { companySchema, companyPaymentSchema } from '../modules/companies/company.validation.js';
 import { createPurchaseSchema } from '../modules/purchases/purchase.validation.js';
@@ -31,6 +31,7 @@ import * as products from '../modules/products/product.service.js';
 import * as companies from '../modules/companies/company.service.js';
 import * as purchases from '../modules/purchases/purchase.service.js';
 import * as customers from '../modules/customers/customer.service.js';
+import { binSampleBills } from './seedRecycleBin.js';
 
 const RESET = process.argv.includes('--reset');
 const DAY = 24 * 60 * 60 * 1000;
@@ -83,14 +84,16 @@ async function resetBusinessData() {
   for (const [name, collection] of Object.entries(mongoose.connection.collections)) {
     if (!keep.has(name)) await collection.deleteMany({});
   }
+  // Rebuild indexes from the schemas, dropping any a schema no longer declares.
+  for (const model of Object.values(mongoose.models)) await model.syncIndexes();
   console.log('🧹 Business data removed (users and settings kept).');
 }
 
 const COMPANIES = [
-  { name: 'Asian Paints Distributor', contactPerson: 'Rakesh Shah', phone: '9820011001', address: 'Bhiwandi Warehouse, Thane', gstin: '27AABCA1234B1Z5' },
-  { name: 'Berger Paints Depot', contactPerson: 'Suresh Nair', phone: '9820011002', address: 'Turbhe MIDC, Navi Mumbai', gstin: '27AABCB2345C1Z6' },
-  { name: 'Nerolac Stockist', contactPerson: 'Imran Khan', phone: '9820011003', address: 'Andheri East, Mumbai', gstin: '' },
-  { name: 'Hardware & Tools Traders', contactPerson: 'Mahesh Patel', phone: '9820011004', address: 'Lohar Chawl, Mumbai', gstin: '' },
+  { name: 'Asian Paints Distributor', gstin: '27AABCA1234B1Z5' },
+  { name: 'Berger Paints Depot', gstin: '27AABCB2345C1Z6' },
+  { name: 'Nerolac Stockist', gstin: '' },
+  { name: 'Hardware & Tools Traders', gstin: '' },
 ];
 
 // [name, unit, purchasePrice, sellingPrice, lowStockThreshold, supplier index, purchase qty]
@@ -141,7 +144,7 @@ async function seedSettings() {
       $set: {
         siteName: 'Classic Colour',
         tagline: 'Paints · Hardware · Colour Solutions',
-        contactNumber: '9820000000',
+        contactNumbers: ['9820000000'],
         address: 'Shop No. 4, Sample Road, Dadar West, Mumbai 400028',
         gstin: '27AAAAA0000A1Z5',
       },
@@ -247,7 +250,7 @@ async function main() {
     }
   }
 
-  // Later payments, an advance deposit, an advance applied, a refund and a cancelled bill.
+  // Later payments, an advance deposit, an advance applied, a refund and a deleted bill.
   const unpaid = created.filter((b) => b.balanceDue > 0);
   for (const bill of unpaid.slice(0, 6)) {
     await bills.addBillPayment(String(bill._id), billPaymentSchema.parse({ amount: Math.min(bill.balanceDue, Math.round(bill.balanceDue * 0.6) + 1), mode: 'upi', useAdvance: false }), ctx);
@@ -264,13 +267,16 @@ async function main() {
     const fresh = await customers.getCustomer(String(refunder._id));
     if (fresh.advanceBalance >= 200) await customers.refundAdvance(String(refunder._id), { amount: 200, mode: 'upi', note: 'Returned unused advance' }, ctx);
   }
-  const toCancel = created.find((b) => b.paidAmount > 0 && b.balanceDue === 0);
-  if (toCancel) await bills.cancelBill(String(toCancel._id), cancelBillSchema.parse({ reason: 'Customer returned unopened tins (sample)', refundTo: 'advance' }), ctx);
+  const toDelete = created.find((b) => b.paidAmount > 0 && b.balanceDue === 0);
+  if (toDelete) await bills.deleteBill(String(toDelete._id), deleteBillSchema.parse({ refundTo: 'advance' }), ctx);
+
+  // A few deleted bills in the recycle bin, deleted over the last few weeks.
+  const binned = await binSampleBills(ctx);
 
   // A stock correction with a reason.
   await products.adjustStock(String(productDocs[12]._id), adjustStockSchema.parse({ mode: 'remove', qty: 1, reason: 'Damaged brush found during count' }), ctx);
 
-  console.log(`✅ Sample data ready: ${companyDocs.length} companies, ${productDocs.length} products, ${purchaseCount} purchases, ${created.length} bills${skipped ? ` (${skipped} skipped for stock)` : ''}.`);
+  console.log(`✅ Sample data ready: ${companyDocs.length} companies, ${productDocs.length} products, ${purchaseCount} purchases, ${created.length} bills${skipped ? ` (${skipped} skipped for stock)` : ''}, ${binned.length} in the recycle bin.`);
   console.log('   Check consistency any time with: npm run db:rebuild');
 }
 

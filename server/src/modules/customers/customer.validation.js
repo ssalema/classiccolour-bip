@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  mobileNumber,
+  requiredContact,
   optionalDate,
   optionalString,
   paginationQuery,
@@ -13,7 +13,7 @@ import {
 
 export const customerSchema = z.object({
   name: requiredString('Customer name', 120),
-  phone: mobileNumber,
+  phone: requiredContact,
   address: optionalString(300),
   notes: optionalString(300),
 });
@@ -26,7 +26,7 @@ export const listCustomersQuery = z.object({
 
 export const optionsQuery = z.object({ search: paginationQuery.search });
 
-export const lookupQuery = z.object({ phone: mobileNumber });
+export const lookupQuery = z.object({ phone: requiredContact });
 
 export const ledgerQuery = z.object({
   page: paginationQuery.page,

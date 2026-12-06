@@ -57,7 +57,7 @@ export const listPurchasesQuery = z
   .object({
     ...paginationQuery,
     sort: z.enum(['date', 'purchaseNo', 'total', 'balanceDue', 'companyName']).default('date'),
-    status: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['paid', 'partial', 'unpaid', 'cancelled']).optional()),
+    status: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['paid', 'partial', 'unpaid']).optional()),
     company: optionalObjectId,
     product: optionalObjectId,
     from: optionalDate,
@@ -79,4 +79,3 @@ export const voidPaymentParams = idParamSchema.extend({ paymentId: objectId });
 
 export const voidPaymentSchema = z.object({ reason: requiredString('Reason', 300, 3) });
 
-export const cancelPurchaseSchema = z.object({ reason: requiredString('Reason', 300, 3) });

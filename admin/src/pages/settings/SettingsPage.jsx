@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { Box, Tab, Tabs } from '@mui/material';
-import { Building2, History, Image, Package, ReceiptText, Users } from 'lucide-react';
+import { Building2, Image, ReceiptText, Users } from 'lucide-react';
 import { settingsApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { P } from '../../config/permissions';
@@ -13,17 +13,13 @@ import { ErrorState } from '../../components/common/TableStates';
 import { BusinessSettings } from './BusinessSettings';
 import { BrandingSettings } from './BrandingSettings';
 import { BillingPrintSettings } from './BillingPrintSettings';
-import { InventorySettings } from './InventorySettings';
 import { UsersSettings } from './UsersSettings';
-import { ActivityLog } from './ActivityLog';
 
 const TABS = [
   { value: 'business', label: 'Business', icon: Building2, perm: P.SETTINGS_MANAGE, component: BusinessSettings, needsSettings: true },
   { value: 'branding', label: 'Branding', icon: Image, perm: P.SETTINGS_MANAGE, component: BrandingSettings, needsSettings: true },
   { value: 'billing', label: 'Billing & Print', icon: ReceiptText, perm: P.SETTINGS_MANAGE, component: BillingPrintSettings, needsSettings: true },
-  { value: 'inventory', label: 'Inventory', icon: Package, perm: P.SETTINGS_MANAGE, component: InventorySettings, needsSettings: true },
   { value: 'users', label: 'Users', icon: Users, perm: P.USERS_MANAGE, component: UsersSettings },
-  { value: 'activity', label: 'Activity', icon: History, perm: P.AUDIT_VIEW, component: ActivityLog },
 ];
 
 export default function SettingsPage() {
@@ -61,7 +57,7 @@ export default function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="Business details, bill printing, stock rules, users and activity." />
+      <PageHeader title="Settings" subtitle="Business details, branding, bill printing and users." />
       {tabs.length > 1 && (
         <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: { xs: 2, sm: 3 } }}>
           <Tabs

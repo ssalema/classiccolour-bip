@@ -4,7 +4,7 @@ import {
   AppBar, Avatar, Box, CircularProgress, Divider, IconButton, ListItemIcon, Menu, MenuItem, Toolbar, Typography,
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
-import { ChevronDown, LogOut, Menu as MenuIcon, UserRound } from 'lucide-react';
+import { ChevronDown, LogOut, Menu as MenuIcon, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ROUTES } from '../../config/constants';
 import { initials } from '../../utils/format';
@@ -58,7 +58,7 @@ export function Topbar({ onMenuClick, showMenuButton }) {
         }}
       >
         {showMenuButton && (
-          <IconButton edge="start" onClick={onMenuClick} aria-label="Open navigation menu">
+          <IconButton edge="start" color="primary" onClick={onMenuClick} aria-label="Open navigation menu">
             <MenuIcon size={22} />
           </IconButton>
         )}
@@ -111,16 +111,16 @@ export function Topbar({ onMenuClick, showMenuButton }) {
           slotProps={{ paper: { sx: { minWidth: 200, mt: 1 } } }}
         >
           <MenuItem
-            selected={pathname === ROUTES.PROFILE}
+            selected={pathname === ROUTES.SETTINGS}
             onClick={() => {
               setAnchor(null);
-              navigate(ROUTES.PROFILE);
+              navigate(ROUTES.settingsTab('users'));
             }}
           >
             <ListItemIcon>
-              <UserRound size={18} />
+              <Users size={18} />
             </ListItemIcon>
-            Profile and security
+            Users and my account
           </MenuItem>
           <Divider />
           <MenuItem onClick={handleLogout} disabled={signingOut} sx={{ color: 'error.main' }}>

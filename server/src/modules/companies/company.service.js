@@ -10,7 +10,7 @@ import { audit } from '../../services/audit.js';
 import { invalidateCache } from '../../services/cache.js';
 import { allocateSupplierOldestFirst, writeSupplierPayments } from '../purchases/purchaseSettlement.js';
 
-const LIST_FIELDS = 'name contactPerson phone email address gstin stats lastPurchaseAt createdAt updatedAt';
+const LIST_FIELDS = 'name gstin stats lastPurchaseAt createdAt updatedAt';
 
 const SORTS = {
   createdAt: 'createdAt',
@@ -56,7 +56,7 @@ export function companyOptions(search) {
     .collation({ locale: 'en', strength: 2 })
     .sort({ name: 1 })
     .limit(15)
-    .select('name phone stats.outstanding')
+    .select('name stats.outstanding')
     .lean();
 }
 

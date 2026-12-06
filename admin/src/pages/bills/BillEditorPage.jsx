@@ -22,7 +22,7 @@ import { cardPadding, radius } from '../../theme/theme';
 import { PageHeader } from '../../components/common/PageHeader';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { LocalizedDatePicker } from '../../components/common/LocalizedDatePicker';
-import { MOBILE_PATTERN, PhoneField } from '../../components/common/PhoneField';
+import { CONTACT_PATTERN, PhoneField } from '../../components/common/PhoneField';
 import { UnsavedChangesDialog } from '../../components/common/UnsavedChangesDialog';
 import { ErrorState } from '../../components/common/TableStates';
 import { BillItemsEditor, emptyItem } from './BillItemsEditor';
@@ -63,11 +63,11 @@ const buildSchema = (isEdit) =>
   z
     .object({
       date: z.any().refine((d) => isEdit || (d && d.isValid?.()), 'Enter the bill date'),
-      phone: isEdit ? z.string().optional() : z.string().trim().regex(MOBILE_PATTERN, 'Enter a valid 10-digit mobile number'),
+      phone: isEdit ? z.string().optional() : z.string().trim().regex(CONTACT_PATTERN, 'Enter a valid 10-digit contact number'),
       name: z.string().trim().min(1, 'Enter the customer name').max(120),
       address: z.string().trim().max(300),
       deliveryName: z.string().trim().max(80),
-      deliveryPhone: z.string().trim().refine((v) => v === '' || MOBILE_PATTERN.test(v), 'Enter a valid 10-digit mobile number'),
+      deliveryPhone: z.string().trim().refine((v) => v === '' || CONTACT_PATTERN.test(v), 'Enter a valid 10-digit contact number'),
       items: z.array(itemSchema).min(1, 'Add at least one item').max(100, 'A bill can have at most 100 items'),
       extraDiscount: numberText('Extra discount'),
       notes: z.string().trim().max(300),
@@ -216,7 +216,7 @@ function DeliveryPersonFields({ control, register, setValue, errors }) {
           />
         )}
       />
-      <PhoneField label="Delivery person mobile" size="small" registration={register('deliveryPhone')} error={errors.deliveryPhone} />
+      <PhoneField label="Delivery person contact number" size="small" registration={register('deliveryPhone')} error={errors.deliveryPhone} />
     </>
   );
 }
@@ -331,7 +331,7 @@ export default function BillEditorPage() {
   const { id } = useParams();
   const isEdit = Boolean(id);
   const navigate = useNavigate();
-  // "New bill" from a customer's page opens with their mobile, which looks the customer up.
+  // "New bill" from a customer's page opens with their contact number, which looks the customer up.
   const [searchParams] = useSearchParams();
   const presetPhone = isEdit ? '' : (searchParams.get('phone') ?? '').replace(/\D/g, '').slice(-10);
   const requestId = useRef(newRequestId()); // stable for this form, so a retried save bills once
@@ -369,9 +369,9 @@ export default function BillEditorPage() {
     staleTime: 0,
   });
 
-  // ---- create: returning customer lookup by mobile
+  // ---- create: returning customer lookup by contact number
   const phone = useWatch({ control, name: 'phone' });
-  const validPhone = !isEdit && MOBILE_PATTERN.test(phone ?? '');
+  const validPhone = !isEdit && CONTACT_PATTERN.test(phone ?? '');
   const lookup = useQuery({
     queryKey: queryKeys.customers.lookup(phone),
     queryFn: () => customerApi.lookup(phone).then((r) => r.data ?? null),
@@ -465,12 +465,12 @@ export default function BillEditorPage() {
       </>
     );
   }
-  if (isEdit && bill.status === 'cancelled') {
+  if (isEdit && bill.deletedAt) {
     return (
       <>
         <PageHeader title={`Edit ${bill.billNo}`} breadcrumbs={crumbs} />
         <Alert severity="warning" action={<Button component={RouterLink} to={ROUTES.billDetail(id)} color="inherit">Open bill</Button>}>
-          This bill was cancelled and can no longer be changed.
+          This bill is in the recycle bin. Restore it before making changes.
         </Alert>
       </>
     );
@@ -483,7 +483,7 @@ export default function BillEditorPage() {
     <Box component="form" noValidate onSubmit={submit}>
       <PageHeader
         title={isEdit ? `Edit ${bill.billNo}` : 'New bill'}
-        subtitle={isEdit ? 'Number, date and mobile are fixed. Stock and the customer account update when you save.' : 'Pick products or type any description. Stock updates when you save.'}
+        subtitle={isEdit ? 'Number, date and contact number are fixed. Stock and the customer account update when you save.' : 'Pick products or type any description. Stock updates when you save.'}
         breadcrumbs={crumbs}
       />
 
@@ -532,11 +532,12 @@ export default function BillEditorPage() {
                 />
               )}
 
+              <TextField label="Customer name" size="small" {...register('name')} error={Boolean(errors.name)} helperText={errors.name?.message ?? ' '} />
               {isEdit ? (
-                <TextField label="Customer mobile" size="small" value={bill.customerPhone ?? ''} slotProps={{ input: { readOnly: true } }} />
+                <TextField label="Customer contact number" size="small" value={bill.customerPhone ?? ''} slotProps={{ input: { readOnly: true } }} />
               ) : (
                 <PhoneField
-                  label="Customer mobile"
+                  label="Customer contact number"
                   size="small"
                   autoFocus
                   registration={register('phone')}
@@ -545,7 +546,7 @@ export default function BillEditorPage() {
                   endAdornment={validPhone && lookup.isFetching ? <CircularProgress size={16} /> : null}
                 />
               )}
-              <TextField label="Customer name" size="small" {...register('name')} error={Boolean(errors.name)} helperText={errors.name?.message ?? ' '} />
+              <DeliveryPersonFields control={control} register={register} setValue={setValue} errors={errors} />
               <TextField
                 label="Address"
                 size="small"
@@ -562,7 +563,6 @@ export default function BillEditorPage() {
                   {outstanding > 0 && <Chip color="error" variant="outlined" label={`Outstanding ${formatCurrency(outstanding)}`} />}
                 </Stack>
               )}
-              <DeliveryPersonFields control={control} register={register} setValue={setValue} errors={errors} />
             </Box>
           </Card>
 

@@ -96,7 +96,7 @@ export function AdjustStockDialog({ open, onClose, product }) {
             {formatQty(next)} {unit}
           </Typography>
         </Box>
-        {next < 0 && <Alert severity="warning" variant="outlined">This would take stock below zero. It is refused unless negative stock is allowed in Settings.</Alert>}
+        {next < 0 && <Alert severity="warning" variant="outlined">This would take stock below zero, so it will be refused.</Alert>}
       </DialogContent>
       <DialogFooter submit confirmLabel="Save adjustment" loading={isSubmitting} />
     </Dialog>

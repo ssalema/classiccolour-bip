@@ -12,7 +12,6 @@ import productRoutes from '../modules/products/product.routes.js';
 import companyRoutes from '../modules/companies/company.routes.js';
 import purchaseRoutes from '../modules/purchases/purchase.routes.js';
 import dashboardRoutes from '../modules/dashboard/dashboard.routes.js';
-import auditRoutes from '../modules/audit/audit.routes.js';
 
 const router = Router();
 
@@ -36,6 +35,5 @@ router.use('/products', signedIn, productRoutes);
 router.use('/companies', signedIn, companyRoutes);
 router.use('/purchases', signedIn, purchaseRoutes);
 router.use('/dashboard', signedIn, dashboardRoutes);
-router.use('/audit-logs', signedIn, requirePermission(P.AUDIT_VIEW), auditRoutes);
 
 export default router;

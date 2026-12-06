@@ -9,10 +9,12 @@ import {
   billIdParam,
   billPaymentSchema,
   billSummaryQuery,
-  cancelBillSchema,
+  bulkIdsSchema,
   createBillSchema,
+  deleteBillSchema,
   deliveryPersonsQuery,
   listBillsQuery,
+  listTrashQuery,
   nextNumberQuery,
   updateBillSchema,
 } from './bill.validation.js';
@@ -21,6 +23,60 @@ import * as service from './bill.service.js';
 const router = Router();
 
 const canView = requirePermission(P.BILLS_VIEW);
+const canDelete = requirePermission(P.BILLS_DELETE);
+
+// Recycle bin routes come before "/:id" so "trash" is never read as an id.
+router.get(
+  '/trash',
+  canDelete,
+  validate({ query: listTrashQuery }),
+  asyncHandler(async (req, res) => {
+    const { data, meta } = await service.listDeletedBills(req.validatedQuery);
+    sendSuccess(res, { data, meta });
+  }),
+);
+
+const billsWord = (n) => `${n} ${n === 1 ? 'bill' : 'bills'}`;
+
+router.post(
+  '/trash/restore',
+  canDelete,
+  validate({ body: bulkIdsSchema }),
+  asyncHandler(async (req, res) => {
+    const restored = await service.restoreBills(req.body.ids, actorContext(req));
+    sendSuccess(res, { message: `${billsWord(restored)} restored as unpaid bills`, data: { restored } });
+  }),
+);
+
+router.post(
+  '/trash/purge',
+  canDelete,
+  validate({ body: bulkIdsSchema }),
+  asyncHandler(async (req, res) => {
+    const deleted = await service.purgeBills(req.body.ids, actorContext(req));
+    sendSuccess(res, { message: `${billsWord(deleted)} permanently deleted`, data: { deleted } });
+  }),
+);
+
+router.post(
+  '/trash/:id/restore',
+  canDelete,
+  validate({ params: billIdParam }),
+  asyncHandler(async (req, res) => {
+    const bill = await service.restoreBill(req.params.id, actorContext(req));
+    sendSuccess(res, { message: `Bill ${bill.billNo} restored as an unpaid bill`, data: bill });
+  }),
+);
+
+router.delete(
+  '/trash/:id',
+  canDelete,
+  validate({ params: billIdParam }),
+  asyncHandler(async (req, res) => {
+    const bill = await service.purgeBill(req.params.id, actorContext(req));
+    sendSuccess(res, { message: `Bill ${bill.billNo} permanently deleted` });
+  }),
+);
 
 router.get(
   '/',
@@ -108,13 +164,13 @@ router.post(
   }),
 );
 
-router.post(
-  '/:id/cancel',
-  requirePermission(P.BILLS_CANCEL),
-  validate({ params: billIdParam, body: cancelBillSchema }),
+router.delete(
+  '/:id',
+  canDelete,
+  validate({ params: billIdParam, body: deleteBillSchema }),
   asyncHandler(async (req, res) => {
-    const bill = await service.cancelBill(req.params.id, req.body, actorContext(req));
-    sendSuccess(res, { message: `Bill ${bill.billNo} cancelled`, data: bill });
+    const bill = await service.deleteBill(req.params.id, req.body ?? {}, actorContext(req));
+    sendSuccess(res, { message: `Bill ${bill.billNo} moved to the recycle bin`, data: bill });
   }),
 );
 

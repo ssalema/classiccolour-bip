@@ -1,12 +1,10 @@
 import { z } from 'zod';
 import {
   gstin,
-  optionalEmail,
   optionalString,
   paginationQuery,
   pastDate,
   paymentMode,
-  phoneNumber,
   positiveMoney,
   requestId,
   requiredString,
@@ -14,10 +12,6 @@ import {
 
 export const companySchema = z.object({
   name: requiredString('Company name', 120, 2),
-  contactPerson: optionalString(80),
-  phone: phoneNumber,
-  email: optionalEmail,
-  address: optionalString(300),
   gstin,
   notes: optionalString(300),
 });

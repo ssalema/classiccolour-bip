@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Avatar, Box, Button, MenuItem, TextField, Typography } from '@mui/material';
-import { HandCoins, Plus, Users, Wallet, WalletCards } from 'lucide-react';
+import { Avatar, Box, Button, IconButton, MenuItem, TextField, Tooltip, Typography } from '@mui/material';
+import { HandCoins, Plus, RotateCcw, Users, Wallet, WalletCards } from 'lucide-react';
 import { customerApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
@@ -46,6 +46,7 @@ export default function CustomersPage() {
   const [filter, setFilter] = useQueryParam('filter', FILTERS.map((f) => f.value), 'all');
   const [sort, setSort] = useQueryParam('sort', SORTS.map((s) => s.value), 'lastBillAt');
   const [formOpen, setFormOpen] = useState(false);
+  const [, setSearchParams] = useSearchParams();
 
   const params = { page: list.page, limit: list.limit, search: list.search, filter, sort, order: sort === 'name' ? 'asc' : 'desc' };
   const { data, isLoading, isFetching, error, refetch } = useQuery({
@@ -60,11 +61,22 @@ export default function CustomersPage() {
 
   const open = (c) => navigate(ROUTES.customerDetail(c._id));
   const filtered = Boolean(list.search) || filter !== 'all';
+  const customized = filtered || sort !== 'lastBillAt';
+  // One URL write, so search, filter and sort clear together (page size is kept).
+  const resetFilters = () =>
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        ['q', 'filter', 'sort', 'page'].forEach((k) => p.delete(k));
+        return p;
+      },
+      { replace: true },
+    );
   const canManage = can(P.CUSTOMERS_MANAGE);
 
   const columns = [
     { key: 'name', label: 'Customer', render: (c) => <NameCell c={c} /> },
-    { key: 'phone', label: 'Mobile', render: (c) => formatPhone(c.phone), sx: { whiteSpace: 'nowrap' } },
+    { key: 'phone', label: 'Contact', render: (c) => formatPhone(c.phone), sx: { whiteSpace: 'nowrap' } },
     { key: 'bills', label: 'Bills', align: 'right', render: (c) => formatNumber(c.stats?.billCount) },
     { key: 'billed', label: 'Total billed', align: 'right', render: (c) => <Money value={c.stats?.totalBilled} strong /> },
     { key: 'paid', label: 'Paid', align: 'right', render: (c) => <Money value={c.stats?.totalPaid} /> },
@@ -107,7 +119,7 @@ export default function CustomersPage() {
         minWidth={960}
         toolbar={
           <ListToolbar>
-            <SearchField value={list.search} onSearch={list.setSearch} placeholder="Search name or mobile number" sx={{ maxWidth: { md: 380 } }} />
+            <SearchField value={list.search} onSearch={list.setSearch} placeholder="Search name or contact number" sx={{ maxWidth: { md: 380 } }} />
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
               <TextField select size="small" label="Show" value={filter} onChange={(e) => setFilter(e.target.value)} sx={{ minWidth: 170, flex: 1 }}>
                 {FILTERS.map((f) => <MenuItem key={f.value} value={f.value}>{f.label}</MenuItem>)}
@@ -115,6 +127,13 @@ export default function CustomersPage() {
               <TextField select size="small" label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)} sx={{ minWidth: 170, flex: 1 }}>
                 {SORTS.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
               </TextField>
+              {customized && (
+                <Tooltip title="Reset filters">
+                  <IconButton onClick={resetFilters} aria-label="Reset filters" sx={{ border: 1, borderColor: 'divider', alignSelf: 'center' }}>
+                    <RotateCcw size={18} />
+                  </IconButton>
+                </Tooltip>
+              )}
             </Box>
           </ListToolbar>
         }
@@ -123,7 +142,11 @@ export default function CustomersPage() {
             icon={Users}
             title={filtered ? 'No customers match' : 'No customers yet'}
             description={filtered ? 'Try another name, number or filter.' : 'Customers are added automatically when you save their first bill.'}
-            action={!filtered && canManage && <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => setFormOpen(true)}>Add customer</Button>}
+            action={
+              filtered
+                ? <Button variant="outlined" startIcon={<RotateCcw size={18} />} onClick={resetFilters}>Reset filters</Button>
+                : canManage && <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => setFormOpen(true)}>Add customer</Button>
+            }
           />
         }
         mobile={(c) => (

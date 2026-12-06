@@ -73,8 +73,8 @@ export const initials = (name = '') =>
     .map((w) => w[0]?.toUpperCase())
     .join('') || '?';
 
-/** 10-digit mobile number without +91 / 0 prefix, e.g. "9820011223". */
-export const toLocalMobile = (value = '') => {
+/** 10-digit contact number without +91 / 0 prefix, e.g. "9820011223". */
+export const toLocalContact = (value = '') => {
   const digits = String(value).replace(/\D/g, '');
   if (digits.length > 10 && digits.startsWith('91')) return digits.slice(2);
   if (digits.length > 10 && digits.startsWith('0')) return digits.slice(1);
@@ -83,7 +83,7 @@ export const toLocalMobile = (value = '') => {
 
 /** Display form of a contact number, e.g. "+91 98200 11223". */
 export const formatPhone = (value) => {
-  const local = toLocalMobile(value);
+  const local = toLocalContact(value);
   if (!local) return '';
   return local.length === 10 ? `+91 ${local.slice(0, 5)} ${local.slice(5)}` : `+91 ${local}`;
 };

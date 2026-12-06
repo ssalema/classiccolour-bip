@@ -42,24 +42,35 @@
   break-after: auto;
 }
 
-/* Header: logo + business details */
+/* Header: BILL + contact row, then centred logo, tagline, address */
 .bl-head {
-  display: flex;
-  align-items: center;
-  gap: 4mm;
   padding-bottom: 2.5mm;
+  margin-bottom: 2.5mm;
   border-bottom: 0.7mm solid var(--bl-teal);
 }
+.bl-head-contact {
+  text-align: right;
+  font-size: 7.6pt;
+}
+/* Each number stays on one line; a long list wraps between numbers. */
+.bl-head-phone {
+  white-space: nowrap;
+}
+.bl-head-email {
+  display: block;
+  font-size: 7pt;
+  color: var(--bl-muted);
+}
 .bl-logo {
-  flex-shrink: 0;
-  max-width: 34mm;
+  display: block;
+  margin: 0 auto;
+  max-width: 50mm;
   max-height: 17mm;
   object-fit: contain;
 }
 .bl-biz {
-  flex: 1;
   min-width: 0;
-  text-align: right;
+  text-align: center;
 }
 .bl-biz-name {
   font-size: 14pt;
@@ -81,19 +92,30 @@
 }
 
 .bl-title-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin: 2.5mm 0 2mm;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  gap: 4mm;
+  margin-bottom: 2mm;
 }
 .bl-title {
+  grid-column: 2;
+  text-align: center;
   font-size: 10.5pt;
   font-weight: 800;
   letter-spacing: 0.18em;
   color: var(--bl-navy);
+  white-space: nowrap;
+}
+.bl-head-contact {
+  grid-column: 3;
 }
 .bl-page-no {
+  grid-column: 1;
+  grid-row: 1;
   font-size: 7pt;
+  font-weight: 400;
+  letter-spacing: 0;
   color: var(--bl-muted);
 }
 
@@ -153,8 +175,9 @@
   vertical-align: top;
 }
 .bl-table .bl-col-sr {
-  width: 7mm;
+  width: 12mm;
   text-align: center;
+  white-space: nowrap;
 }
 .bl-table .bl-desc {
   text-align: left;
@@ -251,6 +274,12 @@
   margin-top: 0.6mm;
   white-space: pre-line;
 }
+.bl-gstin {
+  font-size: 7.2pt;
+  font-weight: 600;
+  color: var(--bl-ink);
+  margin-top: 0.8mm;
+}
 .bl-sign {
   text-align: center;
   font-size: 7pt;
@@ -267,23 +296,4 @@
   font-size: 7pt;
   color: var(--bl-muted);
   margin-top: 2mm;
-}
-
-.bl-watermark {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-.bl-watermark span {
-  transform: rotate(-30deg);
-  font-size: 40pt;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  color: rgba(200, 55, 45, 0.16);
-  border: 1.2mm solid rgba(200, 55, 45, 0.16);
-  padding: 2mm 8mm;
-  border-radius: 3mm;
 }

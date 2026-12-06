@@ -7,7 +7,6 @@ import { sendSuccess } from '../../utils/response.js';
 import { idParamSchema } from '../../utils/validators.js';
 import { actorContext } from '../../services/audit.js';
 import {
-  cancelPurchaseSchema,
   createPurchaseSchema,
   listPurchasesQuery,
   purchasePaymentSchema,
@@ -66,13 +65,13 @@ router.put(
   }),
 );
 
-router.post(
-  '/:id/cancel',
+router.delete(
+  '/:id',
   canManage,
-  validate({ params: idParamSchema, body: cancelPurchaseSchema }),
+  validate({ params: idParamSchema }),
   asyncHandler(async (req, res) => {
-    const purchase = await service.cancelPurchase(req.params.id, req.body, actorContext(req));
-    sendSuccess(res, { message: `Purchase ${purchase.purchaseNo} cancelled. Its stock was removed.`, data: purchase });
+    const purchase = await service.deletePurchase(req.params.id, actorContext(req));
+    sendSuccess(res, { message: `Purchase ${purchase.purchaseNo} deleted. Its stock was removed.`, data: { _id: purchase._id } });
   }),
 );
 

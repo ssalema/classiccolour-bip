@@ -16,7 +16,7 @@ import { usePermission } from '../../hooks/usePermission';
 import { P } from '../../config/permissions';
 import { PAYMENT_MODE_LABELS, ROUTES } from '../../config/constants';
 import { cardPadding } from '../../theme/theme';
-import { EMPTY_VALUE, formatCurrency, formatDate, formatNumber, formatPhone, initials } from '../../utils/format';
+import { EMPTY_VALUE, formatCurrency, formatDate, formatNumber, initials } from '../../utils/format';
 import { getErrorMessage } from '../../utils/errors';
 import { CompanyFormDialog } from './CompanyFormDialog';
 import { DataTable, Field, Money, useQueryParam } from '../customers/ui';
@@ -189,11 +189,8 @@ export default function CompanyDetailPage() {
         <Box sx={{ display: 'flex', gap: { xs: 2, md: 3 }, flexWrap: 'wrap', alignItems: 'center' }}>
           <Avatar variant="rounded" sx={{ width: 52, height: 52, bgcolor: 'secondary.main', fontWeight: 700 }}>{initials(company?.name)}</Avatar>
           <Divider orientation="vertical" flexItem sx={{ display: { xs: 'none', md: 'block' } }} />
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', md: 'repeat(5, minmax(0, auto))' }, columnGap: { xs: 2.5, md: 5 }, rowGap: 2, flex: 1 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', md: 'repeat(2, minmax(0, auto))' }, columnGap: { xs: 2.5, md: 5 }, rowGap: 2, flex: 1 }}>
             {[
-              ['Contact person', company?.contactPerson],
-              ['Phone', formatPhone(company?.phone)],
-              ['Email', company?.email],
               ['GSTIN', company?.gstin],
               ['Last purchase', company?.lastPurchaseAt && formatDate(company.lastPurchaseAt)],
             ].map(([label, value]) => (
@@ -201,10 +198,9 @@ export default function CompanyDetailPage() {
             ))}
           </Box>
         </Box>
-        {(company?.address || company?.notes) && (
-          <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, mt: 2, pt: 2, borderTop: 1, borderColor: 'divider' }}>
-            {company.address && <Field label="Address">{company.address}</Field>}
-            {company.notes && <Field label="Notes">{company.notes}</Field>}
+        {company?.notes && (
+          <Box sx={{ mt: 2, pt: 2, borderTop: 1, borderColor: 'divider' }}>
+            <Field label="Notes">{company.notes}</Field>
           </Box>
         )}
       </Card>

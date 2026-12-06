@@ -3,7 +3,7 @@ import { Link as RouterLink } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Box, Button, Typography } from '@mui/material';
 import {
-  AlertTriangle, CalendarDays, Clock, HandCoins, Package, PiggyBank, Plus, Receipt, ReceiptText, TrendingUp, Users, Wallet,
+  AlertTriangle, Clock, HandCoins, Package, PiggyBank, Plus, Receipt, ReceiptText, TrendingUp, Users, Wallet,
 } from 'lucide-react';
 import { dashboardApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
@@ -20,9 +20,23 @@ import { formatCurrency, formatDate, formatNumber } from '../../utils/format';
 import { getErrorMessage } from '../../utils/errors';
 import { now } from '../../utils/appTime';
 import { formatQty } from '../products/format';
-import { DashGrid, KpiLabel, KpiRow, ListCard, MONTH_LABELS, usePeriodParams, YearStepper } from './dashboardParts';
+import { DashGrid, KpiRow, ListCard, MONTH_LABELS, usePeriodParams, YearStepper } from './dashboardParts';
 
 const MODE_COLORS = { cash: 'chart.bar', upi: 'chart.bar2', card: 'info.main', bank: 'grey.500' };
+
+/** Sales card label that follows the filter type; the exact month or year shows under the amount. */
+function salesLabel({ period }) {
+  switch (period) {
+    case PERIODS.MONTHLY:
+      return 'This month sales';
+    case PERIODS.YEARLY:
+      return 'This year sales';
+    case PERIODS.CUSTOM:
+      return 'Sales in range';
+    default:
+      return 'All time sales';
+  }
+}
 
 export default function BillingDashboardPage() {
   const { can } = usePermission();
@@ -58,15 +72,12 @@ export default function BillingDashboardPage() {
     );
   }
 
-  const periodKpis = [
-    { label: 'Sales', value: formatCurrency(d?.period.sales), helper: label, icon: TrendingUp },
-    { label: 'Collected', value: formatCurrency(d?.period.collected), helper: d?.period.refunded ? `${formatCurrency(d.period.refunded)} refunded` : 'Cash, UPI, card and bank', icon: Wallet, tone: 'secondary' },
-    { label: 'Pending on these bills', value: formatCurrency(d?.period.due), helper: `${formatNumber((d?.status.partial.count ?? 0) + (d?.status.unpaid.count ?? 0))} bills not fully paid`, icon: Clock, tone: 'warning' },
-    { label: 'Bills', value: formatNumber(d?.period.bills), helper: `Average ${formatCurrency(d?.period.averageBill)}${d?.period.cancelled ? ` · ${d.period.cancelled} cancelled` : ''}`, icon: ReceiptText, tone: 'info' },
-  ];
-  const standingKpis = [
+  const kpis = [
     { label: "Today's sales", value: formatCurrency(d?.today.sales), helper: `${formatCurrency(d?.today.collected)} collected · ${formatNumber(d?.today.bills)} bills`, icon: Receipt },
-    { label: 'This month', value: formatCurrency(d?.month.sales), helper: `${formatNumber(d?.month.bills)} bills · ${now().format('MMMM')}`, icon: CalendarDays, tone: 'info' },
+    { label: salesLabel(period), value: formatCurrency(d?.period.sales), helper: label, icon: TrendingUp },
+    { label: 'Amount collected', value: formatCurrency(d?.period.collected), helper: d?.period.refunded ? `${formatCurrency(d.period.refunded)} refunded` : 'Cash, UPI, card and bank', icon: Wallet, tone: 'secondary' },
+    { label: 'Amount pending', value: formatCurrency(d?.period.due), helper: `${formatNumber((d?.status.partial.count ?? 0) + (d?.status.unpaid.count ?? 0))} bills not fully paid`, icon: Clock, tone: 'warning' },
+    { label: 'Bills', value: formatNumber(d?.period.bills), helper: `Average ${formatCurrency(d?.period.averageBill)}`, icon: ReceiptText, tone: 'info' },
     { label: 'Total outstanding', value: formatCurrency(d?.balances.outstanding), helper: `${formatNumber(d?.balances.customersWithDue)} customers owe money`, icon: HandCoins, tone: 'error' },
     { label: 'Advance held', value: formatCurrency(d?.balances.advance), helper: `${formatNumber(d?.balances.customersWithAdvance)} customers in credit`, icon: PiggyBank, tone: 'secondary' },
   ];
@@ -98,10 +109,7 @@ export default function BillingDashboardPage() {
         <DateFilterBar value={period} onChange={setPeriod} />
       </Box>
 
-      <KpiLabel>{label}</KpiLabel>
-      <KpiRow items={periodKpis} loading={loading} />
-      <KpiLabel>At a glance</KpiLabel>
-      <KpiRow items={standingKpis} loading={loading} />
+      <KpiRow items={kpis} loading={loading} />
 
       <DashGrid>
         <ChartCard
@@ -126,29 +134,23 @@ export default function BillingDashboardPage() {
           ]}
         />
         <ChartCard
-          title="Bill status"
-          subtitle={`${formatNumber(d?.period.bills)} bills · ${label}`}
-          loading={loading}
-          chartIcon="pie"
+          title="Year by year"
+          subtitle="Sales and collections for every year"
+          loading={yearly.isLoading}
           height={220}
           chart={
-            <Box sx={{ pt: 1 }}>
-              <DonutChart
-                slices={statusSlices}
-                center={
-                  <>
-                    <Typography variant="kpi" component="p">{formatNumber(d?.period.bills)}</Typography>
-                    <Typography variant="caption" color="text.secondary">bills</Typography>
-                  </>
-                }
-              />
-            </Box>
+            years.length ? (
+              <BarChart title="Yearly sales" points={years} height={240} series={[{ key: 'sales', label: 'Sales', color: 'chart.bar' }, { key: 'collected', label: 'Collected', color: 'chart.bar2' }]} />
+            ) : (
+              <Typography variant="body2" color="text.secondary" sx={{ py: 6, textAlign: 'center' }}>No bills yet</Typography>
+            )
           }
-          rows={status ? ['paid', 'partial', 'unpaid'].map((s) => ({ label: s[0].toUpperCase() + s.slice(1), ...status[s] })) : []}
+          rows={years}
           columns={[
-            { key: 'label', label: 'Status' },
-            { key: 'count', label: 'Bills', format: formatNumber },
-            { key: 'amount', label: 'Amount', format: formatCurrency },
+            { key: 'label', label: 'Year' },
+            { key: 'bills', label: 'Bills', format: formatNumber },
+            { key: 'sales', label: 'Sales', format: formatCurrency },
+            { key: 'collected', label: 'Collected', format: formatCurrency },
             { key: 'due', label: 'Due', format: formatCurrency },
           ]}
         />
@@ -182,23 +184,29 @@ export default function BillingDashboardPage() {
           ]}
         />
         <ChartCard
-          title="Year by year"
-          subtitle="Sales and collections for every year"
-          loading={yearly.isLoading}
+          title="Bill status"
+          subtitle={`${formatNumber(d?.period.bills)} bills · ${label}`}
+          loading={loading}
+          chartIcon="pie"
           height={220}
           chart={
-            years.length ? (
-              <BarChart title="Yearly sales" points={years} height={240} series={[{ key: 'sales', label: 'Sales', color: 'chart.bar' }, { key: 'collected', label: 'Collected', color: 'chart.bar2' }]} />
-            ) : (
-              <Typography variant="body2" color="text.secondary" sx={{ py: 6, textAlign: 'center' }}>No bills yet</Typography>
-            )
+            <Box sx={{ pt: 1 }}>
+              <DonutChart
+                slices={statusSlices}
+                center={
+                  <>
+                    <Typography variant="kpi" component="p">{formatNumber(d?.period.bills)}</Typography>
+                    <Typography variant="caption" color="text.secondary">bills</Typography>
+                  </>
+                }
+              />
+            </Box>
           }
-          rows={years}
+          rows={status ? ['paid', 'partial', 'unpaid'].map((s) => ({ label: s[0].toUpperCase() + s.slice(1), ...status[s] })) : []}
           columns={[
-            { key: 'label', label: 'Year' },
-            { key: 'bills', label: 'Bills', format: formatNumber },
-            { key: 'sales', label: 'Sales', format: formatCurrency },
-            { key: 'collected', label: 'Collected', format: formatCurrency },
+            { key: 'label', label: 'Status' },
+            { key: 'count', label: 'Bills', format: formatNumber },
+            { key: 'amount', label: 'Amount', format: formatCurrency },
             { key: 'due', label: 'Due', format: formatCurrency },
           ]}
         />

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Autocomplete, Box, Button, MenuItem, TextField } from '@mui/material';
+import { Autocomplete, Box, Button, IconButton, MenuItem, TextField, Tooltip } from '@mui/material';
 import { CircleDollarSign, HandCoins, Plus, RotateCcw, ShoppingCart, Wallet } from 'lucide-react';
 import { companyApi, purchaseApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
@@ -25,8 +25,9 @@ const STATUSES = [
   { value: 'paid', label: 'Paid' },
   { value: 'partial', label: 'Partly paid' },
   { value: 'unpaid', label: 'Unpaid' },
-  { value: 'cancelled', label: 'Cancelled' },
 ];
+
+const ALL_COMPANIES = { _id: '', name: 'All companies' };
 
 /** Company filter: searchable; the selected company is kept in the URL by id. */
 function CompanyFilter({ value, onChange }) {
@@ -48,14 +49,17 @@ function CompanyFilter({ value, onChange }) {
     <Autocomplete
       size="small"
       sx={{ minWidth: 220, flex: 1 }}
-      options={options}
-      value={value ? selected ?? { _id: value, name: '' } : null}
+      // "All companies" is a real option and the default value, so it reads like the Status select.
+      options={[ALL_COMPANIES, ...options]}
+      value={value ? selected ?? { _id: value, name: '' } : ALL_COMPANIES}
       onChange={(_, v) => onChange(v?._id ?? '')}
-      onInputChange={(_, v, reason) => reason === 'input' && setText(v)}
+      disableClearable
+      // After a pick or clear, go back to the full list for the next open.
+      onInputChange={(_, v, reason) => setText(reason === 'input' ? v : '')}
       filterOptions={(x) => x}
       isOptionEqualToValue={(a, b) => a._id === b._id}
       getOptionLabel={(o) => o?.name ?? ''}
-      renderInput={(params) => <TextField {...params} label="Company" placeholder="All companies" />}
+      renderInput={(params) => <TextField {...params} label="Company" />}
     />
   );
 }
@@ -106,9 +110,7 @@ export default function PurchasesPage() {
       />
 
       <Box sx={{ mb: 2.5 }}>
-        <DateFilterBar value={period} onChange={setPeriod}>
-          {filtered && <Button variant="text" startIcon={<RotateCcw size={16} />} onClick={reset}>Reset</Button>}
-        </DateFilterBar>
+        <DateFilterBar value={period} onChange={setPeriod} />
       </Box>
 
       <StatGrid>
@@ -137,6 +139,13 @@ export default function PurchasesPage() {
               <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 160, flex: 1 }}>
                 {STATUSES.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
               </TextField>
+              {filtered && (
+                <Tooltip title="Reset filters">
+                  <IconButton onClick={reset} aria-label="Reset filters" sx={{ border: 1, borderColor: 'divider', alignSelf: 'center' }}>
+                    <RotateCcw size={18} />
+                  </IconButton>
+                </Tooltip>
+              )}
             </Box>
           </ListToolbar>
         }
@@ -145,7 +154,11 @@ export default function PurchasesPage() {
             icon={ShoppingCart}
             title={filtered ? 'No purchases match' : 'No purchases this month'}
             description={filtered ? 'Try another period, company or status.' : 'Record stock you buy from suppliers to keep inventory and costs up to date.'}
-            action={!filtered && canManage && <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => navigate(ROUTES.PURCHASE_CREATE)}>New purchase</Button>}
+            action={
+              filtered
+                ? <Button variant="outlined" startIcon={<RotateCcw size={18} />} onClick={reset}>Reset filters</Button>
+                : canManage && <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => navigate(ROUTES.PURCHASE_CREATE)}>New purchase</Button>
+            }
           />
         }
         mobile={(p) => <PurchaseMobileRow p={p} />}

@@ -8,7 +8,7 @@ export const DEFAULT_SITE_NAME = 'Classic Colour';
 const EMPTY = {
   siteName: '',
   tagline: '',
-  contactNumber: '',
+  contactNumbers: [],
   email: '',
   address: '',
   logo: { url: '' },

@@ -18,5 +18,5 @@ export function homeRouteFor(user) {
   if (perms.includes(P.PURCHASE_DASHBOARD)) return ROUTES.PURCHASE_DASHBOARD;
   if (perms.includes(P.BILLS_VIEW)) return ROUTES.BILLS;
   if (perms.includes(P.PRODUCTS_VIEW)) return ROUTES.PRODUCTS;
-  return ROUTES.PROFILE;
+  return ROUTES.SETTINGS;
 }

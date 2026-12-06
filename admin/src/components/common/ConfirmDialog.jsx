@@ -45,6 +45,7 @@ export function ConfirmDialog({
         onConfirm={onConfirm}
         color={tone}
         loading={loading}
+        disabled={!onConfirm}
       />
     </Dialog>
   );

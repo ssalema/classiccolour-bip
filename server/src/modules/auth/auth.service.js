@@ -176,20 +176,6 @@ export async function logout(rawToken) {
   invalidateAuthCache();
 }
 
-export async function updateProfile(userId, sessionId, { email, fullName }) {
-  const user = await User.findById(userId);
-  if (!user) throw ApiError.notFound('User not found');
-
-  const taken = await User.exists({ email, _id: { $ne: user._id } });
-  if (taken) throw ApiError.conflict('Email is already in use', [{ field: 'email', message: 'Email is already in use' }]);
-
-  user.email = email;
-  if (fullName !== undefined) user.fullName = fullName;
-  await user.save();
-  invalidateAuthCache();
-  return { user: user.toJSON(), accessToken: signAccessToken(user, sessionId) };
-}
-
 /** Atomic swap: the image deleted is the one actually replaced, even when two saves overlap. */
 async function swapAvatar(userId, avatar) {
   const before = await User.findByIdAndUpdate(userId, { $set: { avatar } }, { returnDocument: 'before' }).select('avatar').lean();
@@ -215,26 +201,4 @@ export async function uploadAvatar(userId, file) {
 
 export function removeAvatar(userId) {
   return swapAvatar(userId, { url: '', publicId: '' });
-}
-
-export async function changePassword(userId, { currentPassword, newPassword }, meta) {
-  const user = await User.findById(userId).select('+password');
-  if (!user) throw ApiError.notFound('User not found');
-
-  const valid = await user.comparePassword(currentPassword);
-  if (!valid) {
-    throw ApiError.badRequest('Current password is incorrect', [
-      { field: 'currentPassword', message: 'Current password is incorrect' },
-    ]);
-  }
-
-  user.password = newPassword;
-  await user.save();
-
-  // Sign out every session, then open a fresh one for this device.
-  await RefreshToken.updateMany({ user: user._id, revokedAt: null }, { revokedAt: new Date() });
-  invalidateAuthCache();
-  const { refreshToken, family } = await createSession(user, meta);
-
-  return { user: user.toJSON(), accessToken: signAccessToken(user, family), refreshToken };
 }

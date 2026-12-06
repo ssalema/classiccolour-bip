@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { Bill } from '../../models/Bill.js';
 import { Customer } from '../../models/Customer.js';
 import { Payment } from '../../models/Payment.js';
-import { DOC_STATUS, LEDGER_MODE, PAYMENT_KIND, PAYMENT_STATUS } from '../../constants/index.js';
+import { BILL_RETENTION_DAYS, LEDGER_MODE, PAYMENT_KIND, PAYMENT_STATUS } from '../../constants/index.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { logger } from '../../config/logger.js';
 import { lineAmount, paymentStatusOf, roundMoney, roundQty, sumMoney } from '../../utils/money.js';
@@ -13,15 +13,16 @@ import { applyStockChanges, assertQtyFitsUnit, loadProducts } from '../../servic
 import { adjustCustomer, newBatchId, writePayments } from '../../services/ledger.js';
 import { audit, createdByFields } from '../../services/audit.js';
 import { cached, invalidateCache } from '../../services/cache.js';
-import { billNumbering, getSettingsDoc } from '../settings/setting.service.js';
+import { billNumbering } from '../settings/setting.service.js';
 import { settleBill } from './billSettlement.js';
 
 const MAX_NUMBER_ATTEMPTS = 3;
 
 const LIST_FIELDS =
-  'billNo date customer customerName customerPhone total paidAmount advanceApplied balanceDue paymentStatus paymentMode status createdByName updatedAt createdAt';
+  'billNo date customer customerName customerPhone total paidAmount advanceApplied balanceDue paymentStatus paymentMode createdByName updatedAt createdAt';
 
-const ACTIVE = { status: DOC_STATUS.ACTIVE };
+// Live bills: a bill in the recycle bin has deletedAt set.
+const ACTIVE = { deletedAt: null };
 
 // ---------------------------------------------------------------- items & totals
 
@@ -86,12 +87,8 @@ function searchFilter(search) {
 }
 
 function buildFilter({ search, from, to, customer, status }) {
-  const filter = {};
-  if (status === 'cancelled') filter.status = DOC_STATUS.CANCELLED;
-  else {
-    filter.status = DOC_STATUS.ACTIVE;
-    if (status) filter.paymentStatus = status;
-  }
+  const filter = { ...ACTIVE };
+  if (status) filter.paymentStatus = status;
   if (customer) filter.customer = new mongoose.Types.ObjectId(customer);
   const date = dateRange(from, to);
   if (date) filter.date = date;
@@ -196,12 +193,12 @@ async function saveBillWithRetry(body, ctx) {
   const existing = await findByRequestId(body.requestId);
   if (existing) return { bill: existing, created: false };
 
-  const [settings, numbering] = await Promise.all([getSettingsDoc(), billNumbering()]);
+  const numbering = await billNumbering();
   const context = numberContext(numbering, body.date);
 
   for (let attempt = 1; attempt <= MAX_NUMBER_ATTEMPTS; attempt += 1) {
     try {
-      const bill = await runInTransaction((session) => saveBill(body, ctx, { settings, context }, session));
+      const bill = await runInTransaction((session) => saveBill(body, ctx, { context }, session));
       invalidateCache();
       logger.info('Bill created', { billNo: bill.billNo, total: bill.total });
       return { bill, created: true };
@@ -225,7 +222,7 @@ async function upsertCustomer({ phone, name, address }, session) {
   ).lean();
 }
 
-async function saveBill(body, ctx, { settings, context }, session) {
+async function saveBill(body, ctx, { context }, session) {
   const { date, customer: customerInput, deliveryPerson, items: rows, extraDiscount, notes, payment, requestId } = body;
 
   const customer = await upsertCustomer(customerInput, session);
@@ -272,7 +269,6 @@ async function saveBill(body, ctx, { settings, context }, session) {
     type: 'sale',
     ref: { kind: 'Bill', id: bill._id, no: billNo },
     ctx,
-    allowNegative: settings.inventory?.allowNegativeStock,
   }, session);
 
   const batchId = newBatchId();
@@ -372,10 +368,9 @@ function diffBill(current, next) {
  * Refused if the bill changed since `updatedAt`; saving identical values is a no-op.
  */
 export async function updateBill(id, body, ctx) {
-  const settings = await getSettingsDoc();
   const result = await runInTransaction(async (session) => {
     const current = await Bill.findOne({ _id: id, ...ACTIVE }).session(session).lean();
-    if (!current) throw ApiError.notFound('Bill not found or already cancelled');
+    if (!current) throw ApiError.notFound('Bill not found or deleted');
     if (body.updatedAt && current.updatedAt?.getTime() !== body.updatedAt.getTime()) throw ApiError.conflict(EDIT_CONFLICT);
 
     const products = await loadProducts(body.items.map((r) => r.product), session);
@@ -411,7 +406,7 @@ export async function updateBill(id, body, ctx) {
 
     const at = new Date();
     const updated = await Bill.findOneAndUpdate(
-      // Matching the state just read makes this atomic against a concurrent edit, payment or cancel.
+      // Matching the state just read makes this atomic against a concurrent edit, payment or delete.
       { _id: id, ...ACTIVE, updatedAt: current.updatedAt, paidAmount: current.paidAmount, advanceApplied: current.advanceApplied },
       {
         $set: {
@@ -434,7 +429,6 @@ export async function updateBill(id, body, ctx) {
       type: 'sale_edit',
       ref: { kind: 'Bill', id: current._id, no: current.billNo },
       ctx,
-      allowNegative: settings.inventory?.allowNegativeStock,
     }, session);
 
     const batchId = newBatchId();
@@ -483,7 +477,7 @@ export async function addBillPayment(id, { amount, mode, useAdvance, note, reque
 
   const outcome = await runInTransaction(async (session) => {
     const bill = await Bill.findOne({ _id: id, ...ACTIVE }).session(session).lean();
-    if (!bill) throw ApiError.notFound('Bill not found or cancelled');
+    if (!bill) throw ApiError.notFound('Bill not found or deleted');
     if (bill.balanceDue <= 0) {
       throw ApiError.badRequest('This bill is already fully paid. Record extra money as an advance on the customer instead.');
     }
@@ -528,47 +522,43 @@ export async function addBillPayment(id, { amount, mode, useAdvance, note, reque
   return { bill: await getBill(id), ...outcome, duplicate: false };
 }
 
-// ---------------------------------------------------------------- cancel
+// ---------------------------------------------------------------- recycle bin
+
+const IN_BIN = { deletedAt: { $ne: null } };
+const BIN_FIELDS = `${LIST_FIELDS} deletedAt deletedByName`;
 
 /**
- * Cancels a bill (bills are never deleted, so numbers are never reused): returns its stock,
- * gives back advance used and either credits the cash paid to advance or records it as refunded.
+ * Moves a bill to the recycle bin, settling its money in the same transaction so a binned bill never
+ * counts anywhere: advance used goes back to the customer, and cash paid is either credited to their
+ * advance or recorded as refunded. Stock sold on the bill stays sold: the goods have left the shop.
  */
-export async function cancelBill(id, { reason, refundTo, refundMode }, ctx) {
+export async function deleteBill(id, { refundTo, refundMode }, ctx) {
   const result = await runInTransaction(async (session) => {
     const bill = await Bill.findOne({ _id: id, ...ACTIVE }).session(session).lean();
-    if (!bill) throw ApiError.notFound('Bill not found or already cancelled');
+    if (!bill) throw ApiError.notFound('Bill not found or already deleted');
 
     const at = new Date();
-    const cancelled = await Bill.findOneAndUpdate(
+    const deleted = await Bill.findOneAndUpdate(
       { _id: id, ...ACTIVE, paidAmount: bill.paidAmount, advanceApplied: bill.advanceApplied },
       {
-        $set: { status: DOC_STATUS.CANCELLED, cancelledAt: at, cancelledBy: ctx.user.id, cancelledByName: ctx.user.name, cancelReason: reason },
-        $push: { history: { at, by: ctx.user.id, byName: ctx.user.name, action: 'cancel', note: reason, changes: [] } },
+        $set: { deletedAt: at, deletedBy: ctx.user.id, deletedByName: ctx.user.name },
+        $push: { history: { at, by: ctx.user.id, byName: ctx.user.name, action: 'delete', note: '', changes: [] } },
       },
       { returnDocument: 'after', timestamps: false, session },
     ).lean();
-    if (!cancelled) throw ApiError.conflict('This bill changed while it was being cancelled. Please reload and try again.');
-
-    await applyStockChanges(stockChanges(bill.items, 1), {
-      type: 'sale_cancel',
-      ref: { kind: 'Bill', id: bill._id, no: bill.billNo },
-      note: reason,
-      ctx,
-      allowNegative: true,
-    }, session);
+    if (!deleted) throw ApiError.conflict('This bill changed while it was being deleted. Please reload and try again.');
 
     const toAdvance = refundTo === 'advance';
     const batchId = newBatchId();
-    const common = { customer: bill.customer, bill: bill._id, billNo: bill.billNo, date: at, batchId, source: 'bill_cancel' };
+    const common = { customer: bill.customer, bill: bill._id, billNo: bill.billNo, date: at, batchId, source: 'bill_delete' };
     await writePayments(
       [
-        { ...common, kind: PAYMENT_KIND.ADVANCE_APPLIED, amount: -bill.advanceApplied, mode: LEDGER_MODE.ADVANCE, note: 'Bill cancelled: advance returned' },
+        { ...common, kind: PAYMENT_KIND.ADVANCE_APPLIED, amount: -bill.advanceApplied, mode: LEDGER_MODE.ADVANCE, note: 'Bill deleted: advance returned' },
         toAdvance
-          ? { ...common, kind: PAYMENT_KIND.BILL_PAYMENT, amount: -bill.paidAmount, mode: LEDGER_MODE.ADJUSTMENT, note: 'Bill cancelled: payment moved to advance' }
-          : { ...common, kind: PAYMENT_KIND.BILL_PAYMENT, amount: -bill.paidAmount, mode: refundMode, note: 'Bill cancelled: payment refunded' },
+          ? { ...common, kind: PAYMENT_KIND.BILL_PAYMENT, amount: -bill.paidAmount, mode: LEDGER_MODE.ADJUSTMENT, note: 'Bill deleted: payment moved to advance' }
+          : { ...common, kind: PAYMENT_KIND.BILL_PAYMENT, amount: -bill.paidAmount, mode: refundMode, note: 'Bill deleted: payment refunded' },
         toAdvance
-          ? { ...common, kind: PAYMENT_KIND.ADVANCE_DEPOSIT, amount: bill.paidAmount, mode: LEDGER_MODE.ADJUSTMENT, note: `Paid on cancelled bill ${bill.billNo}` }
+          ? { ...common, kind: PAYMENT_KIND.ADVANCE_DEPOSIT, amount: bill.paidAmount, mode: LEDGER_MODE.ADJUSTMENT, note: `Paid on deleted bill ${bill.billNo}` }
           : null,
       ].filter(Boolean),
       ctx,
@@ -584,16 +574,102 @@ export async function cancelBill(id, { reason, refundTo, refundMode }, ctx) {
     }, session);
 
     await audit(ctx, {
-      action: 'bill.cancel',
+      action: 'bill.delete',
       entity: 'Bill',
       entityId: bill._id,
       label: bill.billNo,
-      summary: `Cancelled: ${reason}${bill.paidAmount ? ` · ₹${bill.paidAmount} ${toAdvance ? 'credited to advance' : `refunded (${refundMode})`}` : ''}`,
+      summary: `Moved to the recycle bin${bill.paidAmount ? ` · ₹${bill.paidAmount} ${toAdvance ? 'credited to advance' : `refunded (${refundMode})`}` : ''}`,
     }, session);
-    return cancelled;
+    return deleted;
   });
 
   invalidateCache();
-  logger.info('Bill cancelled', { billNo: result.billNo });
+  logger.info('Bill deleted', { billNo: result.billNo });
   return result;
+}
+
+export async function listDeletedBills({ page, limit, search }) {
+  const filter = { ...IN_BIN, ...searchFilter(search) };
+  const [rows, total] = await Promise.all([
+    Bill.find(filter).sort({ deletedAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).select(BIN_FIELDS).lean(),
+    Bill.countDocuments(filter),
+  ]);
+  const retentionMs = BILL_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const data = rows.map((row) => ({ ...row, expiresAt: new Date(row.deletedAt.getTime() + retentionMs) }));
+  return { data, meta: buildPaginationMeta({ page, limit, total }) };
+}
+
+/**
+ * Brings one binned bill back inside the caller's transaction. Its money was settled on delete, so it
+ * returns live and unpaid for its full total; stock is untouched (it never went back on delete).
+ */
+async function reviveBill(bill, ctx, at, session) {
+  const revived = await Bill.findOneAndUpdate(
+    { _id: bill._id, ...IN_BIN },
+    {
+      $set: {
+        deletedAt: null,
+        deletedBy: null,
+        deletedByName: '',
+        paidAmount: 0,
+        advanceApplied: 0,
+        balanceDue: bill.total,
+        paymentStatus: paymentStatusOf(bill.total, bill.total),
+      },
+      $push: { history: { at, by: ctx.user.id, byName: ctx.user.name, action: 'restore', note: '', changes: [] } },
+    },
+    { returnDocument: 'after', timestamps: false, session },
+  ).lean();
+  if (!revived) return null;
+  await adjustCustomer(bill.customer, { billCount: 1, totalBilled: bill.total, outstanding: bill.total }, session);
+  await audit(ctx, { action: 'bill.restore', entity: 'Bill', entityId: bill._id, label: bill.billNo, summary: 'Restored from the recycle bin as unpaid' }, session);
+  return revived;
+}
+
+/** Takes a bill out of the bin; it comes back unpaid (see reviveBill). */
+export async function restoreBill(id, ctx) {
+  const bill = await runInTransaction(async (session) => {
+    const current = await Bill.findOne({ _id: id, ...IN_BIN }).select('billNo customer total').session(session).lean();
+    if (!current) throw ApiError.notFound('Bill not found in the recycle bin');
+    const revived = await reviveBill(current, ctx, new Date(), session);
+    if (!revived) throw ApiError.conflict('This bill changed while it was being restored. Please reload and try again.');
+    return revived;
+  });
+  invalidateCache();
+  return bill;
+}
+
+/** Removes a binned bill for good. Its ledger and stock rows stay, so customer statements still add up. */
+export async function purgeBill(id, ctx) {
+  const bill = await Bill.findOneAndDelete({ _id: id, ...IN_BIN }).select('billNo').lean();
+  if (!bill) throw ApiError.notFound('Bill not found in the recycle bin');
+  await audit(ctx, { action: 'bill.purge', entity: 'Bill', entityId: bill._id, label: bill.billNo, summary: 'Deleted permanently' });
+  invalidateCache();
+  return bill;
+}
+
+/** Restores several binned bills; ids no longer in the bin are skipped. Returns how many came back. */
+export async function restoreBills(ids, ctx) {
+  const count = await runInTransaction(async (session) => {
+    const rows = await Bill.find({ _id: { $in: ids }, ...IN_BIN }).select('billNo customer total').session(session).lean();
+    if (!rows.length) throw ApiError.notFound('None of these bills are in the recycle bin');
+    const at = new Date();
+    let restored = 0;
+    for (const row of rows) if (await reviveBill(row, ctx, at, session)) restored += 1;
+    return restored;
+  });
+  invalidateCache();
+  return count;
+}
+
+/** Permanently deletes several binned bills; ids no longer in the bin are skipped. Returns how many went. */
+export async function purgeBills(ids, ctx) {
+  const rows = await Bill.find({ _id: { $in: ids }, ...IN_BIN }).select('billNo').lean();
+  if (!rows.length) throw ApiError.notFound('None of these bills are in the recycle bin');
+  const { deletedCount } = await Bill.deleteMany({ _id: { $in: rows.map((r) => r._id) }, ...IN_BIN });
+  for (const row of rows) {
+    await audit(ctx, { action: 'bill.purge', entity: 'Bill', entityId: row._id, label: row.billNo, summary: 'Deleted permanently' });
+  }
+  invalidateCache();
+  return deletedCount;
 }

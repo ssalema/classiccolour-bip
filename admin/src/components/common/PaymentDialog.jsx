@@ -128,7 +128,7 @@ export function PaymentDialog({
             )}
           />
         )}
-        {note && <Alert severity="info" variant="outlined">{note}</Alert>}
+        {note && note !== true && <Alert severity="info" variant="outlined">{note}</Alert>}
       </DialogContent>
       <DialogFooter submit confirmLabel={confirmLabel} loading={isSubmitting} />
     </Dialog>

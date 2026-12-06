@@ -9,8 +9,6 @@ const itemsLabel = (p) => {
   return names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0];
 };
 
-const due = (p) => (p.status === 'cancelled' ? 0 : p.balanceDue);
-
 /** Purchase list columns; `withCompany` false hides the company column (company page). */
 export function purchaseColumns({ withCompany = true } = {}) {
   return [
@@ -21,8 +19,8 @@ export function purchaseColumns({ withCompany = true } = {}) {
     { key: 'items', label: 'Items', render: itemsLabel, sx: { color: 'text.secondary', maxWidth: 240 } },
     { key: 'total', label: 'Total', align: 'right', render: (p) => <Money value={p.total} strong /> },
     { key: 'paid', label: 'Paid', align: 'right', render: (p) => <Money value={p.paidAmount} /> },
-    { key: 'due', label: 'Due', align: 'right', render: (p) => <Money value={due(p)} tone="due" /> },
-    { key: 'status', label: 'Status', render: (p) => <PaymentStatusChip status={p.paymentStatus} cancelled={p.status === 'cancelled'} /> },
+    { key: 'due', label: 'Due', align: 'right', render: (p) => <Money value={p.balanceDue} tone="due" /> },
+    { key: 'status', label: 'Status', render: (p) => <PaymentStatusChip status={p.paymentStatus} /> },
   ];
 }
 
@@ -38,8 +36,8 @@ export function PurchaseMobileRow({ p, withCompany = true }) {
       </Box>
       <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
         <Money value={p.total} strong />
-        {due(p) > 0 && <Typography variant="caption" component="div">Due <Money value={due(p)} tone="due" /></Typography>}
-        <Box sx={{ mt: 0.5 }}><PaymentStatusChip status={p.paymentStatus} cancelled={p.status === 'cancelled'} /></Box>
+        {p.balanceDue > 0 && <Typography variant="caption" component="div">Due <Money value={p.balanceDue} tone="due" /></Typography>}
+        <Box sx={{ mt: 0.5 }}><PaymentStatusChip status={p.paymentStatus} /></Box>
       </Box>
     </Box>
   );

@@ -246,41 +246,6 @@ export function SettingsPageSkeleton() {
   );
 }
 
-/** Profile card and change-password card, side by side. */
-export function ProfilePageSkeleton() {
-  return (
-    <Status>
-      <PageHeaderSkeleton actions={0} />
-      <Box sx={{ display: 'grid', gap: { xs: 2, sm: 2.5 }, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
-        <Card sx={{ p: cardPadding }}>
-          <Skeleton width={90} height={28} />
-          <Skeleton width="70%" height={20} sx={{ mb: 3 }} />
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2.5, mb: 3 }}>
-            <Skeleton variant="circular" width={96} height={96} sx={{ flexShrink: 0 }} />
-            <Box sx={{ flex: 1 }}>
-              <Skeleton width={110} height={22} />
-              <Skeleton width={170} height={18} />
-            </Box>
-          </Box>
-          <Skeleton variant="rounded" height={40} sx={{ borderRadius: radius.md }} />
-          <Skeleton variant="rounded" width={112} height={control.md} sx={{ borderRadius: radius.md, mt: 5, ml: 'auto' }} />
-        </Card>
-        <Card sx={{ p: cardPadding }}>
-          <Skeleton width={160} height={28} />
-          <Skeleton width="80%" height={20} sx={{ mb: 3 }} />
-          <Box sx={{ display: 'grid', gap: 2 }}>
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} variant="rounded" height={40} sx={{ borderRadius: radius.md }} />
-            ))}
-          </Box>
-          <Skeleton width="75%" height={22} sx={{ mt: 1.5 }} />
-          <Skeleton variant="rounded" width={150} height={control.md} sx={{ borderRadius: radius.md, mt: 2.5, ml: 'auto' }} />
-        </Card>
-      </Box>
-    </Status>
-  );
-}
-
 export function SimplePageSkeleton() {
   return (
     <Status sx={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}>

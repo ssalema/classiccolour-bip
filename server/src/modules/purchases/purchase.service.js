@@ -4,7 +4,7 @@ import { Company } from '../../models/Company.js';
 import { Product } from '../../models/Product.js';
 import { PriceHistory } from '../../models/PriceHistory.js';
 import { SupplierPayment } from '../../models/SupplierPayment.js';
-import { DOC_STATUS, PAYMENT_STATUS, PURCHASE_PREFIX } from '../../constants/index.js';
+import { PAYMENT_STATUS, PURCHASE_PREFIX } from '../../constants/index.js';
 import { logger } from '../../config/logger.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { paymentStatusOf, roundMoney, roundQty, sumMoney } from '../../utils/money.js';
@@ -19,8 +19,7 @@ import { getSettingsDoc } from '../settings/setting.service.js';
 import { settlePurchase, writeSupplierPayments } from './purchaseSettlement.js';
 
 const MAX_NUMBER_ATTEMPTS = 3;
-const ACTIVE = { status: DOC_STATUS.ACTIVE };
-const LIST_FIELDS = 'purchaseNo invoiceNo date company companyName total paidAmount balanceDue paymentStatus status items.productName createdByName createdAt updatedAt';
+const LIST_FIELDS = 'purchaseNo invoiceNo date company companyName total paidAmount balanceDue paymentStatus items.productName createdByName createdAt updatedAt';
 
 /** Normalised supplier invoice number used for the per-supplier uniqueness index. */
 const invoiceKeyOf = (invoiceNo) => invoiceNo?.toUpperCase().replace(/[^A-Z0-9]/g, '') || undefined;
@@ -60,7 +59,7 @@ const stockIn = (items, sign) => items.map((i) => ({ product: i.product, qty: ro
 async function refreshPurchasePrices(productIds, { source, ref, ctx }, session) {
   for (const id of new Set(productIds.map(String))) {
     const [latest] = await Purchase.aggregate([
-      { $match: { ...ACTIVE, 'items.product': new mongoose.Types.ObjectId(id) } },
+      { $match: { 'items.product': new mongoose.Types.ObjectId(id) } },
       { $sort: { date: -1, createdAt: -1, _id: -1 } },
       { $limit: 1 },
       { $project: { date: 1, items: { $filter: { input: '$items', cond: { $eq: ['$$this.product', new mongoose.Types.ObjectId(id)] } } } } },
@@ -86,11 +85,7 @@ async function refreshPurchasePrices(productIds, { source, ref, ctx }, session) 
 
 function buildFilter({ search, from, to, company, product, status }) {
   const filter = {};
-  if (status === 'cancelled') filter.status = DOC_STATUS.CANCELLED;
-  else {
-    filter.status = DOC_STATUS.ACTIVE;
-    if (status) filter.paymentStatus = status;
-  }
+  if (status) filter.paymentStatus = status;
   if (company) filter.company = new mongoose.Types.ObjectId(company);
   if (product) filter['items.product'] = new mongoose.Types.ObjectId(product);
   const date = dateRange(from, to);
@@ -269,15 +264,14 @@ function diffPurchase(current, next) {
 }
 
 /**
- * Edits a purchase: stock is re-diffed per product (removing stock that was already sold is refused
- * unless negative stock is allowed) and the total may not drop below what was already paid.
+ * Edits a purchase: stock is re-diffed per product (removing stock that was already sold is refused)
+ * and the total may not drop below what was already paid.
  */
 export async function updatePurchase(id, body, ctx) {
-  const settings = await getSettingsDoc();
   try {
     const result = await runInTransaction(async (session) => {
-      const current = await Purchase.findOne({ _id: id, ...ACTIVE }).session(session).lean();
-      if (!current) throw ApiError.notFound('Purchase not found or already cancelled');
+      const current = await Purchase.findOne({ _id: id }).session(session).lean();
+      if (!current) throw ApiError.notFound('Purchase not found');
       if (body.updatedAt && current.updatedAt?.getTime() !== body.updatedAt.getTime()) throw ApiError.conflict(EDIT_CONFLICT);
 
       const products = await loadProducts(body.items.map((r) => r.product), session);
@@ -297,7 +291,7 @@ export async function updatePurchase(id, body, ctx) {
       const balanceDue = roundMoney(total - current.paidAmount);
       const at = new Date();
       const updated = await Purchase.findOneAndUpdate(
-        { _id: id, ...ACTIVE, updatedAt: current.updatedAt, paidAmount: current.paidAmount },
+        { _id: id, updatedAt: current.updatedAt, paidAmount: current.paidAmount },
         {
           $set: { ...next, invoiceKey: invoiceKeyOf(body.invoiceNo), balanceDue, paymentStatus: paymentStatusOf(total, balanceDue), updatedAt: at },
           $push: { history: { at, by: ctx.user.id, byName: ctx.user.name, action: 'edit', changes } },
@@ -311,7 +305,6 @@ export async function updatePurchase(id, body, ctx) {
         type: 'purchase_edit',
         ref,
         ctx,
-        allowNegative: settings.inventory?.allowNegativeStock,
       }, session);
       await refreshPurchasePrices([...current.items, ...items].map((i) => i.product), { source: 'purchase_edit', ref, ctx }, session);
       await adjustCompany(current.company, { totalPurchased: roundMoney(total - current.total), outstanding: roundMoney(balanceDue - current.balanceDue) }, session, { lastPurchaseAt: body.date });
@@ -333,43 +326,35 @@ export async function updatePurchase(id, body, ctx) {
   }
 }
 
-// ---------------------------------------------------------------- cancel
+// ---------------------------------------------------------------- delete
 
-/** Cancels a purchase: its stock is taken back out. Blocked while payments on it are active. */
-export async function cancelPurchase(id, { reason }, ctx) {
-  const settings = await getSettingsDoc();
+/**
+ * Deletes a purchase for good: its stock is taken back out and product purchase prices fall back to
+ * the latest remaining purchase. Blocked while payments on it are active (void them first).
+ */
+export async function deletePurchase(id, ctx) {
   const purchase = await runInTransaction(async (session) => {
-    const current = await Purchase.findOne({ _id: id, ...ACTIVE }).session(session).lean();
-    if (!current) throw ApiError.notFound('Purchase not found or already cancelled');
+    const current = await Purchase.findOne({ _id: id }).session(session).lean();
+    if (!current) throw ApiError.notFound('Purchase not found');
     if (current.paidAmount > 0) {
-      throw ApiError.conflict(`₹${current.paidAmount} has been paid on this purchase. Void those payments first, then cancel it.`);
+      throw ApiError.conflict(`₹${current.paidAmount} has been paid on this purchase. Void those payments first, then delete it.`);
     }
-    const at = new Date();
-    const updated = await Purchase.findOneAndUpdate(
-      { _id: id, ...ACTIVE, paidAmount: 0 },
-      {
-        $set: { status: DOC_STATUS.CANCELLED, cancelledAt: at, cancelledByName: ctx.user.name, cancelReason: reason, balanceDue: 0, updatedAt: at },
-        $unset: { invoiceKey: 1 },
-        $push: { history: { at, by: ctx.user.id, byName: ctx.user.name, action: 'cancel', note: reason, changes: [] } },
-      },
-      { returnDocument: 'after', timestamps: false, session },
-    ).lean();
-    if (!updated) throw ApiError.conflict(EDIT_CONFLICT);
+    const removed = await Purchase.findOneAndDelete({ _id: id, paidAmount: 0, updatedAt: current.updatedAt }, { session }).lean();
+    if (!removed) throw ApiError.conflict(EDIT_CONFLICT);
 
     const ref = { kind: 'Purchase', id: current._id, no: current.purchaseNo };
     await applyStockChanges(stockIn(current.items, -1), {
-      type: 'purchase_cancel',
+      type: 'purchase_delete',
       ref,
-      note: reason,
       ctx,
-      allowNegative: settings.inventory?.allowNegativeStock,
     }, session);
-    await refreshPurchasePrices(current.items.map((i) => i.product), { source: 'purchase_cancel', ref, ctx }, session);
+    await refreshPurchasePrices(current.items.map((i) => i.product), { source: 'purchase_delete', ref, ctx }, session);
     await adjustCompany(current.company, { purchaseCount: -1, totalPurchased: -current.total, outstanding: -current.balanceDue }, session);
-    await audit(ctx, { action: 'purchase.cancel', entity: 'Purchase', entityId: current._id, label: current.purchaseNo, summary: reason }, session);
-    return updated;
+    await audit(ctx, { action: 'purchase.delete', entity: 'Purchase', entityId: current._id, label: current.purchaseNo, summary: 'Deleted; stock removed' }, session);
+    return removed;
   });
   invalidateCache();
+  logger.info('Purchase deleted', { purchaseNo: purchase.purchaseNo });
   return purchase;
 }
 
@@ -378,8 +363,8 @@ export async function cancelPurchase(id, { reason }, ctx) {
 export async function addPurchasePayment(id, { amount, mode, reference, date = new Date(), note, requestId }, ctx) {
   if (requestId && (await SupplierPayment.exists({ requestId }))) return { purchase: await getPurchase(id), duplicate: true };
   await runInTransaction(async (session) => {
-    const current = await Purchase.findOne({ _id: id, ...ACTIVE }).session(session).lean();
-    if (!current) throw ApiError.notFound('Purchase not found or cancelled');
+    const current = await Purchase.findOne({ _id: id }).session(session).lean();
+    if (!current) throw ApiError.notFound('Purchase not found');
     if (current.balanceDue <= 0) throw ApiError.badRequest('This purchase is already fully paid.');
     if (amount > current.balanceDue + 0.004) {
       throw ApiError.badRequest(`Only ₹${current.balanceDue} is due on this purchase.`, [{ field: 'amount', message: 'More than the amount due' }]);
@@ -403,8 +388,8 @@ export async function voidPurchasePayment(id, paymentId, { reason }, ctx) {
     const payment = await SupplierPayment.findOne({ _id: paymentId, purchase: id }).session(session).lean();
     if (!payment) throw ApiError.notFound('Payment not found');
     if (payment.voidedAt) throw ApiError.badRequest('This payment is already void');
-    const current = await Purchase.findOne({ _id: id, ...ACTIVE }).session(session).lean();
-    if (!current) throw ApiError.badRequest('Payments on a cancelled purchase cannot be changed');
+    const current = await Purchase.findOne({ _id: id }).session(session).lean();
+    if (!current) throw ApiError.notFound('Purchase not found');
 
     const voided = await SupplierPayment.updateOne(
       { _id: paymentId, voidedAt: null },

@@ -20,11 +20,11 @@ export const emptyItem = () => ({
   origQty: 0,
 });
 
-// Sr | Description | Qty | Disc % | Rate | Amount | remove
-const GRID = { md: '36px minmax(220px, 1fr) 130px 84px 110px 110px 40px' };
+// Sr. No. | Description | Qty | Disc % | Rate | Amount | remove
+const GRID = { md: '56px minmax(220px, 1fr) 130px 84px 110px 110px 40px' };
 
 function HeaderRow() {
-  const cells = ['Sr', 'Description', 'Qty', 'Disc %', 'Rate', 'Amount', ''];
+  const cells = ['Sr. No.', 'Description', 'Qty', 'Disc %', 'Rate', 'Amount', ''];
   return (
     <Box
       sx={{
@@ -38,7 +38,7 @@ function HeaderRow() {
       }}
     >
       {cells.map((c, i) => (
-        <Typography key={c || i} variant="caption" color="text.secondary" sx={{ fontWeight: 600, textAlign: i >= 2 && i <= 5 ? 'right' : 'left' }}>
+        <Typography key={c || i} variant="caption" color="text.secondary" sx={{ fontWeight: 600, whiteSpace: 'nowrap', textAlign: i >= 2 && i <= 5 ? 'right' : 'left' }}>
           {c}
         </Typography>
       ))}

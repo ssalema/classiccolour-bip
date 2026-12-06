@@ -20,7 +20,7 @@ const paymentSchema = new mongoose.Schema(
     kind: { type: String, enum: Object.values(PAYMENT_KIND), required: true },
     amount: { type: Number, required: true },
     mode: { type: String, enum: [...PAYMENT_MODES, ...Object.values(LEDGER_MODE)], required: true },
-    // What produced the row: billing, bill_payment, customer_payment, bill_edit, bill_cancel, refund, apply_advance.
+    // What produced the row: billing, bill_payment, customer_payment, bill_edit, bill_delete, refund, apply_advance.
     source: { type: String, required: true },
     date: { type: Date, required: true },
     note: { type: String, trim: true, maxlength: 300, default: '' },

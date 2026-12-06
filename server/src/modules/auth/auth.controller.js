@@ -35,30 +35,3 @@ export const logout = asyncHandler(async (req, res) => {
   clearRefreshCookie(res);
   sendSuccess(res, { message: 'Signed out successfully' });
 });
-
-export const updateProfile = asyncHandler(async (req, res) => {
-  const data = await authService.updateProfile(req.user.id, req.user.sessionId, req.body);
-  // The device cookie is bound to the login ID, so re-issue it for the new email.
-  setDeviceCookie(res, data.user.email || data.user.username);
-  sendSuccess(res, { message: 'Profile updated successfully', data });
-});
-
-export const uploadAvatar = asyncHandler(async (req, res) => {
-  const data = await authService.uploadAvatar(req.user.id, req.file);
-  sendSuccess(res, { message: 'Profile photo updated', data });
-});
-
-export const removeAvatar = asyncHandler(async (req, res) => {
-  const data = await authService.removeAvatar(req.user.id);
-  sendSuccess(res, { message: 'Profile photo removed', data });
-});
-
-export const changePassword = asyncHandler(async (req, res) => {
-  const { user, accessToken, refreshToken } = await authService.changePassword(
-    req.user.id,
-    req.body,
-    requestMeta(req),
-  );
-  setRefreshCookie(res, refreshToken);
-  sendSuccess(res, { message: 'Password changed successfully', data: { user, accessToken } });
-});

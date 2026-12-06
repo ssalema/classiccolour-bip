@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { DOC_STATUS, PAYMENT_MODES, PAYMENT_STATUS, UNIT_VALUES } from '../constants/index.js';
+import { BILL_RETENTION_DAYS, PAYMENT_MODES, PAYMENT_STATUS, UNIT_VALUES } from '../constants/index.js';
 import { actorFields, historySchema } from './shared.js';
 
 const { ObjectId } = mongoose.Schema.Types;
@@ -62,11 +62,11 @@ const billSchema = new mongoose.Schema(
 
     notes: { type: String, trim: true, maxlength: 300, default: '' },
 
-    status: { type: String, enum: Object.values(DOC_STATUS), default: DOC_STATUS.ACTIVE },
-    cancelledAt: { type: Date, default: null },
-    cancelledBy: { type: ObjectId, ref: 'User', default: null },
-    cancelledByName: { type: String, default: '' },
-    cancelReason: { type: String, trim: true, maxlength: 300, default: '' },
+    // Recycle bin: null for live bills, the deletion time for binned ones. Deleting settles the bill
+    // money first, so every live query filters on deletedAt: null.
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: ObjectId, ref: 'User', default: null },
+    deletedByName: { type: String, default: '' },
 
     ...actorFields,
     history: { type: [historySchema], default: [] },
@@ -79,11 +79,15 @@ const billSchema = new mongoose.Schema(
 billSchema.index({ billNo: 1 }, { unique: true });
 billSchema.index({ requestId: 1 }, { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } });
 // _id is the tie-breaker of every listing sort, so it is part of each index.
-billSchema.index({ status: 1, date: -1, _id: -1 });
-billSchema.index({ customer: 1, status: 1, date: -1, _id: -1 });
-billSchema.index({ status: 1, paymentStatus: 1, date: -1, _id: -1 });
+billSchema.index({ deletedAt: 1, date: -1, _id: -1 });
+billSchema.index({ customer: 1, deletedAt: 1, date: -1, _id: -1 });
+billSchema.index({ deletedAt: 1, paymentStatus: 1, date: -1, _id: -1 });
 billSchema.index({ customerWords: 1 });
 billSchema.index({ 'items.product': 1, date: -1 });
 billSchema.index({ 'deliveryPerson.name': 1 });
+// Recycle bin listing, newest deletion first.
+billSchema.index({ deletedAt: -1, _id: -1 });
+// MongoDB purges binned bills on its own; documents with deletedAt: null never expire.
+billSchema.index({ deletedAt: 1 }, { expireAfterSeconds: BILL_RETENTION_DAYS * 24 * 60 * 60, name: 'deletedAt_ttl' });
 
 export const Bill = mongoose.model('Bill', billSchema);

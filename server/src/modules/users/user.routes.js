@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { validate } from '../../middlewares/validate.js';
-import { sensitiveLimiter } from '../../middlewares/rateLimiters.js';
+import { sensitiveLimiter, uploadLimiter } from '../../middlewares/rateLimiters.js';
+import { singleImage } from '../../middlewares/upload.js';
+import { setDeviceCookie } from '../../utils/deviceTrust.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { sendSuccess } from '../../utils/response.js';
 import { idParamSchema } from '../../utils/validators.js';
@@ -31,6 +33,8 @@ router.put(
   validate({ params: idParamSchema, body: updateUserSchema }),
   asyncHandler(async (req, res) => {
     const user = await service.updateUser(req.params.id, req.body, actorContext(req));
+    // The trusted-device cookie is bound to the login ID, so re-issue it when you change your own email.
+    if (String(user._id) === req.user.id) setDeviceCookie(res, user.email || user.username);
     sendSuccess(res, { message: `User ${user.email || user.username} updated`, data: user });
   }),
 );
@@ -40,8 +44,31 @@ router.post(
   sensitiveLimiter,
   validate({ params: idParamSchema, body: resetPasswordSchema }),
   asyncHandler(async (req, res) => {
-    await service.resetUserPassword(req.params.id, req.body, actorContext(req));
-    sendSuccess(res, { message: 'Password reset. The user has been signed out everywhere.' });
+    const session = await service.resetUserPassword(req.params.id, req.body, { ...actorContext(req), sessionId: req.user.sessionId });
+    sendSuccess(res, {
+      message: session ? 'Password changed. Other devices have been signed out.' : 'Password reset. The user has been signed out everywhere.',
+      data: session,
+    });
+  }),
+);
+
+router.post(
+  '/:id/avatar',
+  uploadLimiter,
+  validate({ params: idParamSchema }),
+  singleImage('file'),
+  asyncHandler(async (req, res) => {
+    const data = await service.setUserAvatar(req.params.id, req.file, actorContext(req));
+    sendSuccess(res, { message: 'Profile photo updated', data });
+  }),
+);
+
+router.delete(
+  '/:id/avatar',
+  validate({ params: idParamSchema }),
+  asyncHandler(async (req, res) => {
+    const data = await service.removeUserAvatar(req.params.id, actorContext(req));
+    sendSuccess(res, { message: 'Profile photo removed', data });
   }),
 );
 

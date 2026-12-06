@@ -18,7 +18,7 @@ import { Purchase } from '../models/Purchase.js';
 import { Company } from '../models/Company.js';
 import { Product, stockLevelOf } from '../models/Product.js';
 import { StockMovement } from '../models/StockMovement.js';
-import { DOC_STATUS, PAYMENT_KIND } from '../constants/index.js';
+import { PAYMENT_KIND } from '../constants/index.js';
 import { roundMoney, roundQty } from '../utils/money.js';
 
 const FIX = process.argv.includes('--fix');
@@ -27,7 +27,7 @@ const differs = (a, b, eps = 0.005) => Math.abs((a ?? 0) - (b ?? 0)) >= eps;
 async function customers() {
   const [billRows, ledgerRows] = await Promise.all([
     Bill.aggregate([
-      { $match: { status: DOC_STATUS.ACTIVE } },
+      { $match: { deletedAt: null } },
       {
         $group: {
           _id: '$customer',
@@ -90,7 +90,6 @@ async function customers() {
 
 async function companies() {
   const rows = await Purchase.aggregate([
-    { $match: { status: DOC_STATUS.ACTIVE } },
     {
       $group: {
         _id: '$company',

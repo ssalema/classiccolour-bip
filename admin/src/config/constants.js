@@ -34,15 +34,16 @@ export const PAYMENT_STATUS_META = Object.freeze({
   paid: { label: 'Paid', color: 'success' },
   partial: { label: 'Partial', color: 'warning' },
   unpaid: { label: 'Unpaid', color: 'error' },
-  cancelled: { label: 'Cancelled', color: 'default' },
 });
+
+/** Mirrors the server: deleted bills stay in the recycle bin this long. */
+export const BILL_RETENTION_DAYS = 30;
 
 export const BILL_STATUS_FILTERS = [
   { value: 'all', label: 'All bills' },
   { value: 'paid', label: 'Paid' },
   { value: 'partial', label: 'Partial' },
   { value: 'unpaid', label: 'Unpaid' },
-  { value: 'cancelled', label: 'Cancelled' },
 ];
 
 export const LEDGER_KIND_LABELS = Object.freeze({
@@ -62,15 +63,17 @@ export const MOVEMENT_LABELS = Object.freeze({
   opening: 'Opening stock',
   purchase: 'Purchase',
   purchase_edit: 'Purchase edited',
-  purchase_cancel: 'Purchase cancelled',
+  purchase_delete: 'Purchase deleted',
   sale: 'Sale',
   sale_edit: 'Bill edited',
-  sale_cancel: 'Bill cancelled',
   adjustment: 'Adjustment',
 });
 
 /** A5 sheet; more rows than this continue on a second page. */
 export const A5_ITEM_LIMIT = 14;
+
+/** Business phone numbers that can be saved in settings; all of them print on bills (matches the server). */
+export const MAX_CONTACT_NUMBERS = 5;
 
 export const ROUTES = Object.freeze({
   LOGIN: '/login',
@@ -81,6 +84,7 @@ export const ROUTES = Object.freeze({
   BILL_CREATE: '/bills/new',
   billDetail: (id) => `/bills/${id}`,
   billEdit: (id) => `/bills/${id}/edit`,
+  BILL_RECYCLE_BIN: '/bills/recycle-bin',
   CUSTOMERS: '/customers',
   customerDetail: (id) => `/customers/${id}`,
   PURCHASES: '/purchases',
@@ -92,5 +96,5 @@ export const ROUTES = Object.freeze({
   PRODUCTS: '/products',
   productDetail: (id) => `/products/${id}`,
   SETTINGS: '/settings',
-  PROFILE: '/profile',
+  settingsTab: (tab) => `/settings?tab=${tab}`,
 });

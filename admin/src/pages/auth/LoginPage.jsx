@@ -48,7 +48,7 @@ const SLIDES = [
   {
     icon: ShieldCheck,
     title: 'Secure sign-in',
-    text: 'Each person signs in with their own email. Every change is recorded in the activity log.',
+    text: 'Each person signs in with their own email.',
   },
 ];
 
@@ -155,8 +155,8 @@ export default function LoginPage() {
           minWidth: 0,
         }}
       >
-        <Box sx={{ bgcolor: 'common.white', borderRadius: radius.xl, px: 2, py: 1.25, alignSelf: 'flex-start', maxWidth: 360 }}>
-          <BrandLogo height={64} />
+        <Box sx={{ bgcolor: 'common.white', borderRadius: radius.xl, px: 2, py: 1.25, alignSelf: 'flex-start' }}>
+          <BrandLogo height={64} sx={{ maxWidth: 380, transform: 'scale(1.2)' }} />
         </Box>
 
         <Box sx={{ maxWidth: 480, minWidth: 0 }}>
@@ -201,7 +201,7 @@ export default function LoginPage() {
               maxWidth: '85%',
             }}
           >
-            <BrandLogo height={48} />
+            <BrandLogo height={48} sx={{ maxWidth: '100%', transform: 'scale(1.2)' }} />
           </Box>
 
           <Box

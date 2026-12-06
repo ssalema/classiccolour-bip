@@ -16,7 +16,7 @@ const describeItem = (i) => {
 
 /** Readable text for a history value: item snapshots, delivery person, money or plain text. */
 function ChangeValue({ value, label }) {
-  if (value === null || value === undefined || value === '') return <Box component="span" sx={{ color: 'text.disabled' }}>—</Box>;
+  if (value === null || value === undefined || value === '') return <Box component="span" sx={{ color: 'text.disabled' }}>NA</Box>;
   if (Array.isArray(value)) {
     if (!value.length) return <Box component="span" sx={{ color: 'text.disabled' }}>none</Box>;
     return (
@@ -30,7 +30,7 @@ function ChangeValue({ value, label }) {
   }
   if (typeof value === 'object') {
     if ('description' in value) return describeItem(value);
-    if ('name' in value || 'phone' in value) return [value.name, value.phone && formatPhone(value.phone)].filter(Boolean).join(' · ') || '—';
+    if ('name' in value || 'phone' in value) return [value.name, value.phone && formatPhone(value.phone)].filter(Boolean).join(' · ') || 'NA';
     return Object.entries(value).map(([k, v]) => `${k}: ${v}`).join(', ');
   }
   if (typeof value === 'number') return MONEY_LABEL.test(label) ? formatCurrency(value) : formatNumber(value);
@@ -67,12 +67,12 @@ export function PaymentHistory({ payments = [] }) {
                   <TableRow key={p._id}>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDateTime(p.date ?? p.createdAt)}</TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>{LEDGER_KIND_LABELS[p.kind] ?? p.kind}</TableCell>
-                    <TableCell>{PAYMENT_MODE_LABELS[p.mode] ?? p.mode ?? '—'}</TableCell>
+                    <TableCell>{PAYMENT_MODE_LABELS[p.mode] ?? p.mode ?? 'NA'}</TableCell>
                     <TableCell align="right" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', color: amount < 0 ? 'error.main' : 'success.main' }}>
                       {amount < 0 ? '− ' : '+ '}{formatCurrency(Math.abs(amount))}
                     </TableCell>
-                    <TableCell sx={{ color: 'text.secondary', minWidth: 140 }}>{p.note || '—'}</TableCell>
-                    <TableCell sx={{ color: 'text.secondary', whiteSpace: 'nowrap' }}>{p.createdByName || '—'}</TableCell>
+                    <TableCell sx={{ color: 'text.secondary', minWidth: 140 }}>{p.note || 'NA'}</TableCell>
+                    <TableCell sx={{ color: 'text.secondary', whiteSpace: 'nowrap' }}>{p.createdByName || 'NA'}</TableCell>
                   </TableRow>
                 );
               })}
@@ -84,7 +84,13 @@ export function PaymentHistory({ payments = [] }) {
   );
 }
 
-/** Edits and the cancellation, with what changed in each. */
+const HISTORY_ACTIONS = {
+  edit: { label: 'Edited', color: 'secondary' },
+  delete: { label: 'Deleted', color: 'error' },
+  restore: { label: 'Restored', color: 'primary' },
+};
+
+/** Edits, deletes and restores, with what changed in each. */
 export function ModificationHistory({ history = [] }) {
   const entries = [...history].sort((a, b) => new Date(b.at) - new Date(a.at));
   return (
@@ -98,7 +104,7 @@ export function ModificationHistory({ history = [] }) {
             // eslint-disable-next-line react/no-array-index-key
             <Box key={h._id ?? idx} sx={{ border: 1, borderColor: 'divider', borderRadius: radius.lg, p: 1.5 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: h.changes?.length || h.note ? 1 : 0 }}>
-                <Chip size="small" label={h.action === 'cancel' ? 'Cancelled' : 'Edited'} color={h.action === 'cancel' ? 'error' : 'secondary'} variant="outlined" />
+                <Chip size="small" label={(HISTORY_ACTIONS[h.action] ?? HISTORY_ACTIONS.edit).label} color={(HISTORY_ACTIONS[h.action] ?? HISTORY_ACTIONS.edit).color} variant="outlined" />
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>{h.byName || 'Someone'}</Typography>
                 <Typography variant="caption" color="text.secondary">{formatDateTime(h.at)}</Typography>
               </Box>

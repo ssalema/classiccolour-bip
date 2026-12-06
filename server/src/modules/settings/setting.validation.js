@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_CONTACT_NUMBERS } from '../../constants/index.js';
 import { gstin, optionalEmail, optionalString, phoneNumber } from '../../utils/validators.js';
 
 const billing = z
@@ -34,26 +35,21 @@ const print = z
   })
   .partial();
 
-const inventory = z
-  .object({
-    allowNegativeStock: z.boolean(),
-    defaultLowStockThreshold: z.coerce.number().min(0).max(100_000),
-  })
-  .partial();
-
 // Partial: the panel sends only the sections and fields that changed.
 export const updateSettingsSchema = z
   .object({
     siteName: z.string().trim().min(2, 'Business name must be at least 2 characters').max(120, 'Business name is too long'),
     tagline: optionalString(160),
-    contactNumber: phoneNumber,
-    alternateNumber: phoneNumber,
+    // Blank rows are dropped and repeats removed; order is kept as entered.
+    contactNumbers: z
+      .array(phoneNumber)
+      .max(MAX_CONTACT_NUMBERS, `At most ${MAX_CONTACT_NUMBERS} contact numbers`)
+      .transform((list) => [...new Set(list.filter(Boolean))]),
     email: optionalEmail,
     address: optionalString(500),
     gstin,
     billing,
     print,
-    inventory,
   })
   .partial();
 

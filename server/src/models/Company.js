@@ -15,10 +15,6 @@ const statsSchema = new mongoose.Schema(
 const companySchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, minlength: 2, maxlength: 120 },
-    contactPerson: { type: String, trim: true, maxlength: 80, default: '' },
-    phone: { type: String, trim: true, maxlength: 10, default: '' },
-    email: { type: String, trim: true, lowercase: true, maxlength: 120, default: '' },
-    address: { type: String, trim: true, maxlength: 300, default: '' },
     gstin: { type: String, trim: true, uppercase: true, maxlength: 15, default: '' },
     notes: { type: String, trim: true, maxlength: 300, default: '' },
     nameWords: { type: [String], default: undefined, select: false },
@@ -35,7 +31,7 @@ companySchema.index({ 'stats.outstanding': -1, _id: -1 });
 companySchema.index({ 'stats.totalPurchased': -1, _id: -1 });
 
 companySchema.pre('validate', function setWords() {
-  this.nameWords = searchWords(this.name, this.contactPerson, this.phone);
+  this.nameWords = searchWords(this.name);
 });
 
 export const Company = mongoose.model('Company', companySchema);

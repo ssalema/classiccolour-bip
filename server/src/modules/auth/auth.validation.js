@@ -31,23 +31,3 @@ export const loginSchema = z.object({
 });
 
 export const fullName = z.preprocess((v) => v ?? '', z.string().trim().max(80, 'Name is too long'));
-
-export const updateProfileSchema = z.object({
-  email,
-  fullName: fullName.pipe(z.string().min(1, 'User name is required')).optional(),
-});
-
-export const changePasswordSchema = z
-  .object({
-    currentPassword: z.string().min(1, 'Current password is required').max(72),
-    newPassword: password,
-    confirmPassword: z.string().min(1, 'Please confirm the new password'),
-  })
-  .refine((d) => d.newPassword === d.confirmPassword, {
-    path: ['confirmPassword'],
-    message: 'Passwords do not match',
-  })
-  .refine((d) => d.newPassword !== d.currentPassword, {
-    path: ['newPassword'],
-    message: 'New password must be different from the current password',
-  });

@@ -24,7 +24,7 @@ import { getErrorMessage } from '../../utils/errors';
 import { now } from '../../utils/appTime';
 import { cardPadding, radius } from '../../theme/theme';
 import { formatQty } from '../products/format';
-import { DashGrid, KpiLabel, KpiRow, ListCard, MONTH_LABELS, usePeriodParams, YearStepper } from './dashboardParts';
+import { DashGrid, KpiRow, ListCard, MONTH_LABELS, usePeriodParams, YearStepper } from './dashboardParts';
 
 const MODE_COLORS = { cash: 'chart.bar', upi: 'chart.bar2', card: 'info.main', bank: 'grey.500' };
 
@@ -133,13 +133,12 @@ export default function PurchaseDashboardPage() {
         <DateFilterBar value={period} onChange={setPeriod} />
       </Box>
 
-      <KpiLabel>{label}</KpiLabel>
-      <KpiRow items={periodKpis} loading={loading} />
       <Card sx={{ p: cardPadding, mb: { xs: 2, sm: 2.5 }, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
         <Box sx={{ color: 'primary.main', display: 'flex' }}><CalendarDays size={20} /></Box>
         <Typography variant="body2" color="text.secondary">This month ({now().format('MMMM')})</Typography>
         <Typography variant="subtitle2">{loading ? '…' : `${formatCurrency(d?.month.amount)} across ${formatNumber(d?.month.count)} purchases`}</Typography>
       </Card>
+      <KpiRow items={periodKpis} loading={loading} />
 
       <DashGrid>
         <ChartCard
@@ -163,6 +162,30 @@ export default function PurchaseDashboardPage() {
             { key: 'due', label: 'Due', format: formatCurrency },
           ]}
         />
+        <ChartCard
+          title="Year by year"
+          subtitle="Purchases and payments for every year"
+          loading={yearly.isLoading}
+          height={220}
+          chart={
+            years.length ? (
+              <BarChart title="Yearly purchases" points={years} height={240} series={[{ key: 'amount', label: 'Purchased', color: 'chart.bar' }, { key: 'paid', label: 'Paid', color: 'chart.bar2' }]} />
+            ) : (
+              <Typography variant="body2" color="text.secondary" sx={{ py: 6, textAlign: 'center' }}>No purchases yet</Typography>
+            )
+          }
+          rows={years}
+          columns={[
+            { key: 'label', label: 'Year' },
+            { key: 'count', label: 'Purchases', format: formatNumber },
+            { key: 'amount', label: 'Purchased', format: formatCurrency },
+            { key: 'paid', label: 'Paid', format: formatCurrency },
+            { key: 'due', label: 'Due', format: formatCurrency },
+          ]}
+        />
+      </DashGrid>
+
+      <DashGrid columns={{ xs: 'minmax(0,1fr)', lg: 'minmax(0,1fr) minmax(0,1.3fr)' }}>
         <ChartCard
           title="Supplier payments"
           subtitle={`By method · ${label}`}
@@ -189,31 +212,7 @@ export default function PurchaseDashboardPage() {
             { key: 'amount', label: 'Amount', format: formatCurrency },
           ]}
         />
-      </DashGrid>
-
-      <DashGrid columns={{ xs: 'minmax(0,1fr)', lg: 'minmax(0,1.3fr) minmax(0,1fr)' }}>
         <CompanyBreakdown rows={d?.byCompany ?? []} loading={loading} label={label} />
-        <ChartCard
-          title="Year by year"
-          subtitle="Purchases and payments for every year"
-          loading={yearly.isLoading}
-          height={220}
-          chart={
-            years.length ? (
-              <BarChart title="Yearly purchases" points={years} height={240} series={[{ key: 'amount', label: 'Purchased', color: 'chart.bar' }, { key: 'paid', label: 'Paid', color: 'chart.bar2' }]} />
-            ) : (
-              <Typography variant="body2" color="text.secondary" sx={{ py: 6, textAlign: 'center' }}>No purchases yet</Typography>
-            )
-          }
-          rows={years}
-          columns={[
-            { key: 'label', label: 'Year' },
-            { key: 'count', label: 'Purchases', format: formatNumber },
-            { key: 'amount', label: 'Purchased', format: formatCurrency },
-            { key: 'paid', label: 'Paid', format: formatCurrency },
-            { key: 'due', label: 'Due', format: formatCurrency },
-          ]}
-        />
       </DashGrid>
 
       <DashGrid columns={{ xs: 'minmax(0,1fr)', md: 'repeat(2, minmax(0,1fr))' }}>
@@ -256,7 +255,7 @@ export default function PurchaseDashboardPage() {
             key: c._id,
             to: ROUTES.companyDetail(c._id),
             primary: c.name,
-            secondary: c.lastPurchaseAt ? `Last purchase ${formatDate(c.lastPurchaseAt)}` : c.phone,
+            secondary: c.lastPurchaseAt ? `Last purchase ${formatDate(c.lastPurchaseAt)}` : undefined,
             end: <Typography variant="body2" sx={{ fontWeight: 600, color: 'error.main' }}>{formatCurrency(c.stats?.outstanding)}</Typography>,
           }))}
         />

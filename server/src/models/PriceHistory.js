@@ -10,7 +10,7 @@ const priceHistorySchema = new mongoose.Schema(
     field: { type: String, enum: ['purchasePrice', 'sellingPrice'], required: true },
     from: { type: Number, default: 0 },
     to: { type: Number, required: true },
-    // purchase | purchase_edit | purchase_cancel | manual
+    // purchase | purchase_edit | purchase_delete | manual
     source: { type: String, required: true },
     ref: { type: refSchema, default: () => ({}) },
     by: { type: ObjectId, ref: 'User', default: null },

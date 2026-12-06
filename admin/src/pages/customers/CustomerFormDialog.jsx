@@ -5,15 +5,15 @@ import { z } from 'zod';
 import { Box, Dialog, DialogContent, DialogTitle, TextField } from '@mui/material';
 import { DialogCloseButton } from '../../components/common/DialogCloseButton';
 import { DialogFooter } from '../../components/common/DialogFooter';
-import { MOBILE_PATTERN, PhoneField } from '../../components/common/PhoneField';
+import { CONTACT_PATTERN, PhoneField } from '../../components/common/PhoneField';
 import { customerApi } from '../../api/services';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { applyServerErrors } from '../../utils/errors';
-import { toLocalMobile } from '../../utils/format';
+import { toLocalContact } from '../../utils/format';
 
 const schema = z.object({
   name: z.string().trim().min(1, 'Customer name is required').max(120, 'Name is too long'),
-  phone: z.string().trim().regex(MOBILE_PATTERN, 'Enter a valid 10-digit mobile number'),
+  phone: z.string().trim().regex(CONTACT_PATTERN, 'Enter a valid 10-digit contact number'),
   address: z.string().trim().max(300, 'Address is too long'),
   notes: z.string().trim().max(300, 'Notes are too long'),
 });
@@ -30,7 +30,7 @@ export function CustomerFormDialog({ open, customer, onClose, onSaved }) {
     if (open) {
       reset({
         name: customer?.name ?? '',
-        phone: toLocalMobile(customer?.phone ?? ''),
+        phone: toLocalContact(customer?.phone ?? ''),
         address: customer?.address ?? '',
         notes: customer?.notes ?? '',
       });
@@ -56,7 +56,7 @@ export function CustomerFormDialog({ open, customer, onClose, onSaved }) {
         <DialogContent sx={{ display: 'grid', gap: 2.5, pt: '8px !important', pb: 1 }}>
           <TextField label="Customer name" autoFocus required {...register('name')} error={Boolean(errors.name)} helperText={errors.name?.message} />
           <PhoneField
-            label="Mobile number"
+            label="Contact number"
             required
             registration={register('phone')}
             error={errors.phone}

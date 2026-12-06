@@ -108,9 +108,10 @@ export function usePeriodParams(defaultPeriod = PERIODS.MONTHLY) {
 /**
  * Table card body. columns = [{ key, label, align, render(row), sx }]. On phones (`mobile` given)
  * rows render as stacked cards instead of a wide table.
+ * `selectedIds` (optional Set of row ids) highlights rows picked for a bulk action.
  */
 export function DataTable({
-  columns, rows, loading, fetching, error, onRetry, onRowClick, rowLabel, empty, minWidth = 760, mobile, skeletonRows = 6, ariaLabel, toolbar, footer,
+  columns, rows, loading, fetching, error, onRetry, onRowClick, rowLabel, empty, minWidth = 760, mobile, skeletonRows = 6, ariaLabel, toolbar, footer, selectedIds,
 }) {
   const count = columns.length;
   return (
@@ -133,7 +134,7 @@ export function DataTable({
               tabIndex={onRowClick ? 0 : undefined}
               onClick={onRowClick ? () => onRowClick(row) : undefined}
               onKeyDown={onRowClick ? (e) => (e.key === 'Enter' ? onRowClick(row) : null) : undefined}
-              sx={{ p: 2, borderBottom: 1, borderColor: 'divider', cursor: onRowClick ? 'pointer' : 'default', '&:active': { bgcolor: 'action.hover' } }}
+              sx={{ p: 2, borderBottom: 1, borderColor: 'divider', cursor: onRowClick ? 'pointer' : 'default', bgcolor: selectedIds?.has(row._id) ? 'action.selected' : undefined, '&:active': { bgcolor: 'action.hover' } }}
             >
               {mobile(row)}
             </Box>
@@ -162,9 +163,9 @@ export function DataTable({
                 </TableCell>
               ));
               return onRowClick ? (
-                <ClickableRow key={row._id} onOpen={() => onRowClick(row)} label={rowLabel?.(row)}>{cells}</ClickableRow>
+                <ClickableRow key={row._id} onOpen={() => onRowClick(row)} label={rowLabel?.(row)} selected={selectedIds?.has(row._id) ?? false}>{cells}</ClickableRow>
               ) : (
-                <TableRow key={row._id}>{cells}</TableRow>
+                <TableRow key={row._id} selected={selectedIds?.has(row._id) ?? false}>{cells}</TableRow>
               );
             })}
           </TableBody>
@@ -209,7 +210,7 @@ export function Stat({ label, value, loading, tone }) {
   );
 }
 
-/** Asks for a reason (cancel, void). `onConfirm(reason)` returns a promise; closes when it resolves. */
+/** Asks for a reason (e.g. void). `onConfirm(reason)` returns a promise; closes when it resolves. */
 export function ReasonDialog({ open, onClose, title, message, label = 'Reason', confirmLabel = 'Confirm', tone = 'error', onConfirm, children }) {
   const schema = z.object({ reason: z.string().trim().min(3, 'Enter at least 3 characters').max(300, 'Too long') });
   const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm({ resolver: zodResolver(schema), defaultValues: { reason: '' } });
@@ -243,7 +244,7 @@ export function ReasonDialog({ open, onClose, title, message, label = 'Reason', 
 }
 
 const showValue = (v) => {
-  if (v === null || v === undefined || v === '') return '—';
+  if (v === null || v === undefined || v === '') return 'NA';
   if (typeof v === 'object') return Object.values(v).filter((x) => x !== undefined && x !== '').join(' · ');
   if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) return formatDateTime(v);
   return String(v);
@@ -252,14 +253,14 @@ const showValue = (v) => {
 /** Modification history: who changed what and when, newest first. */
 export function HistoryList({ history = [] }) {
   const items = [...history].reverse();
-  if (!items.length) return <EmptyState icon={History} title="No changes yet" description="Edits, cancellations and their reasons appear here." />;
+  if (!items.length) return <EmptyState icon={History} title="No changes yet" description="Edits and their details appear here." />;
   return (
     <Box sx={{ display: 'grid', gap: 1.5 }}>
       {items.map((h, i) => (
         <Box key={`${h.at}-${i}`} sx={{ border: 1, borderColor: 'divider', borderRadius: radius.md, p: 1.75 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
             <Typography variant="subtitle2" sx={{ textTransform: 'capitalize' }}>
-              {h.action === 'cancel' ? 'Cancelled' : h.action === 'edit' ? 'Edited' : h.action}
+              {h.action === 'edit' ? 'Edited' : h.action}
               {h.byName ? ` by ${h.byName}` : ''}
             </Typography>
             <Typography variant="caption" color="text.secondary">{formatDateTime(h.at)}</Typography>

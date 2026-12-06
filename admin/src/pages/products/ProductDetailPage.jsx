@@ -1,18 +1,16 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useSnackbar } from 'notistack';
 import {
-  Box, Button, Card, Chip, CircularProgress, Link, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs,
+  Box, Button, Card, Chip, Link, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs,
   Typography,
 } from '@mui/material';
 import {
-  AlertTriangle, ArrowRightLeft, Boxes, History, ImageUp, IndianRupee, Package, Pencil, SlidersHorizontal, Tag, Trash2, Wallet,
+  AlertTriangle, ArrowRightLeft, Boxes, History, IndianRupee, Pencil, SlidersHorizontal, Tag, Trash2, Wallet,
 } from 'lucide-react';
 import { productApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
-import { SectionHeader } from '../../components/common/SectionHeader';
 import { StatCard, StatGrid } from '../../components/common/StatCard';
 import { StockChip } from '../../components/common/StatusChip';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
@@ -25,19 +23,17 @@ import { P } from '../../config/permissions';
 import { MOVEMENT_LABELS, ROUTES } from '../../config/constants';
 import { EMPTY_VALUE, formatCurrency, formatDate, formatDateTime } from '../../utils/format';
 import { getErrorMessage } from '../../utils/errors';
-import { cardPadding, radius } from '../../theme/theme';
+import { cardPadding } from '../../theme/theme';
 import { ProductFormDialog } from './ProductFormDialog';
 import { AdjustStockDialog } from './AdjustStockDialog';
 import { formatQty } from './format';
 
-const MAX_IMAGE = 2 * 1024 * 1024;
-const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const HISTORY_LIMIT = 10;
 
 const PRICE_SOURCE = {
   purchase: 'Purchase',
   purchase_edit: 'Purchase edited',
-  purchase_cancel: 'Purchase cancelled',
+  purchase_delete: 'Purchase deleted',
   manual: 'Changed by hand',
 };
 
@@ -46,77 +42,6 @@ const refLink = (ref) => {
   const to = ref.kind === 'Bill' ? ROUTES.billDetail(ref.id) : ref.kind === 'Purchase' ? ROUTES.purchaseDetail(ref.id) : null;
   return to ? <Link component={RouterLink} to={to} underline="hover" sx={{ fontWeight: 600 }}>{ref.no}</Link> : ref.no;
 };
-
-function ImageCard({ product, canManage }) {
-  const inputRef = useRef(null);
-  const { enqueueSnackbar } = useSnackbar();
-  const [progress, setProgress] = useState(null);
-  const upload = useApiMutation((file) => productApi.uploadImage(product._id, file, setProgress));
-  const remove = useApiMutation(() => productApi.removeImage(product._id));
-  const busy = upload.isPending || remove.isPending;
-
-  const pick = (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!IMAGE_TYPES.includes(file.type)) return enqueueSnackbar('Use a PNG, JPG or WEBP image', { variant: 'warning' });
-    if (file.size > MAX_IMAGE) return enqueueSnackbar('Image must be 2 MB or smaller', { variant: 'warning' });
-    setProgress(0);
-    return upload.mutate(file, { onSettled: () => setProgress(null) });
-  };
-
-  const url = product.image?.url;
-  return (
-    <Card sx={{ p: cardPadding, height: '100%' }}>
-      <SectionHeader title="Product image" subtitle="Shown in lists and the bill product picker" />
-      <Box
-        sx={{
-          aspectRatio: '4 / 3',
-          borderRadius: radius.lg,
-          border: 1,
-          borderColor: 'divider',
-          bgcolor: 'surface.subtle',
-          display: 'grid',
-          placeItems: 'center',
-          overflow: 'hidden',
-          position: 'relative',
-          mb: 2,
-        }}
-      >
-        {url ? (
-          <Box component="img" src={url} alt={product.name} sx={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-        ) : (
-          <Box sx={{ textAlign: 'center', color: 'text.secondary' }}>
-            <Package size={44} strokeWidth={1.5} />
-            <Typography variant="body2" sx={{ mt: 1 }}>No image</Typography>
-          </Box>
-        )}
-        {progress !== null && (
-          <Box sx={{ position: 'absolute', inset: 0, bgcolor: 'rgba(255,255,255,0.8)', display: 'grid', placeItems: 'center' }}>
-            <Box sx={{ textAlign: 'center' }}>
-              <CircularProgress variant={progress > 0 && progress < 100 ? 'determinate' : 'indeterminate'} value={progress} />
-              <Typography variant="caption" sx={{ display: 'block', mt: 1 }}>{progress < 100 ? `Uploading ${progress}%` : 'Processing…'}</Typography>
-            </Box>
-          </Box>
-        )}
-      </Box>
-      {canManage && (
-        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-          <input ref={inputRef} type="file" accept={IMAGE_TYPES.join(',')} hidden onChange={pick} />
-          <Button variant="outlined" startIcon={<ImageUp size={18} />} disabled={busy} onClick={() => inputRef.current?.click()} sx={{ flex: 1 }}>
-            {url ? 'Replace' : 'Upload image'}
-          </Button>
-          {url && (
-            <Button color="error" variant="text" startIcon={<Trash2 size={18} />} disabled={busy} onClick={() => remove.mutate()}>
-              Remove
-            </Button>
-          )}
-        </Box>
-      )}
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>PNG, JPG or WEBP, up to 2 MB.</Typography>
-    </Card>
-  );
-}
 
 function MovementsTable({ productId, unit }) {
   const [page, setPage] = useState(1);
@@ -162,8 +87,8 @@ function MovementsTable({ productId, unit }) {
                 </TableCell>
                 <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{formatQty(m.balanceAfter)} {unit}</TableCell>
                 <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{m.unitCost != null ? formatCurrency(m.unitCost) : EMPTY_VALUE}</TableCell>
-                <TableCell sx={{ maxWidth: 240 }}><Typography variant="body2" noWrap title={m.note}>{m.note || '—'}</Typography></TableCell>
-                <TableCell sx={{ whiteSpace: 'nowrap' }}>{m.byName || '—'}</TableCell>
+                <TableCell sx={{ maxWidth: 240 }}><Typography variant="body2" noWrap title={m.note}>{m.note || 'NA'}</Typography></TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>{m.byName || 'NA'}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -219,7 +144,7 @@ function PriceHistoryTable({ productId }) {
                     {formatCurrency(h.to)}
                   </TableCell>
                   <TableCell>{h.ref?.no ? <>{PRICE_SOURCE[h.source] ?? h.source} · {refLink(h.ref)}</> : (PRICE_SOURCE[h.source] ?? h.source)}</TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{h.byName || '—'}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{h.byName || 'NA'}</TableCell>
                 </TableRow>
               );
             })}
@@ -290,8 +215,7 @@ export default function ProductDetailPage() {
         <StatCard label="Stock value" value={formatCurrency(stockValue)} helper="At latest purchase cost" icon={IndianRupee} tone="info" />
       </StatGrid>
 
-      <Box sx={{ display: 'grid', gap: { xs: 2, sm: 2.5 }, gridTemplateColumns: { xs: 'minmax(0,1fr)', lg: '300px minmax(0,1fr)' }, alignItems: 'start' }}>
-        <ImageCard product={product} canManage={canManage} />
+      <Box>
         <Card>
           <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ px: { xs: 1, sm: 2 }, borderBottom: 1, borderColor: 'divider' }}>
             <Tab value="movements" label="Stock movements" icon={<ArrowRightLeft size={16} />} iconPosition="start" sx={{ minHeight: 52 }} />

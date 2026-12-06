@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { SETTINGS_KEY } from '../constants/index.js';
+import { MAX_CONTACT_NUMBERS, SETTINGS_KEY } from '../constants/index.js';
 import { assetSchema } from './shared.js';
 
 const billingSchema = new mongoose.Schema(
@@ -29,22 +29,21 @@ const printSchema = new mongoose.Schema(
   { _id: false },
 );
 
-const inventorySchema = new mongoose.Schema(
-  {
-    allowNegativeStock: { type: Boolean, default: false },
-    defaultLowStockThreshold: { type: Number, min: 0, max: 100_000, default: 5 },
-  },
-  { _id: false },
-);
-
 /** Singleton document holding business-wide configuration. */
 const settingSchema = new mongoose.Schema(
   {
     key: { type: String, default: SETTINGS_KEY, unique: true },
     siteName: { type: String, trim: true, maxlength: 120, default: 'Classic Colour' },
     tagline: { type: String, trim: true, maxlength: 160, default: '' },
-    contactNumber: { type: String, trim: true, maxlength: 40, default: '' },
-    alternateNumber: { type: String, trim: true, maxlength: 40, default: '' },
+    // Business phone numbers in display order; all of them print on bills.
+    contactNumbers: {
+      type: [{ type: String, trim: true, maxlength: 40 }],
+      default: [],
+      validate: { validator: (v) => v.length <= MAX_CONTACT_NUMBERS, message: `At most ${MAX_CONTACT_NUMBERS} contact numbers` },
+    },
+    // Legacy single fields, read only to fill contactNumbers for documents saved before it existed.
+    contactNumber: { type: String, trim: true, maxlength: 40 },
+    alternateNumber: { type: String, trim: true, maxlength: 40 },
     email: { type: String, trim: true, lowercase: true, maxlength: 120, default: '' },
     address: { type: String, trim: true, maxlength: 500, default: '' },
     // Shown on bills as business information only; never used to calculate tax.
@@ -53,7 +52,6 @@ const settingSchema = new mongoose.Schema(
     favicon: { type: assetSchema, default: () => ({}) },
     billing: { type: billingSchema, default: () => ({}) },
     print: { type: printSchema, default: () => ({}) },
-    inventory: { type: inventorySchema, default: () => ({}) },
   },
   { timestamps: true, versionKey: false },
 );

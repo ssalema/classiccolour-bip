@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
-  Avatar, Box, Button, Card, Chip, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead,
-  TableRow, TextField, Typography,
+  Avatar, Box, Button, Card, Chip, IconButton, LinearProgress, MenuItem, Table, TableBody, TableCell, TableContainer, TableHead,
+  TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { AlertTriangle, Boxes, IndianRupee, Package, PackageX, Plus } from 'lucide-react';
+import { AlertTriangle, Boxes, IndianRupee, Package, PackageX, Plus, RotateCcw } from 'lucide-react';
 import { productApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
@@ -28,7 +28,7 @@ import { ProductFormDialog } from './ProductFormDialog';
 const COLUMNS = 8;
 
 const STOCK_FILTERS = [
-  { value: 'all', label: 'All' },
+  { value: 'all', label: 'All stock' },
   { value: 'alert', label: 'Needs restock' },
   { value: 'ok', label: 'In stock' },
   { value: 'low', label: 'Low' },
@@ -73,6 +73,7 @@ export default function ProductsPage() {
   const sort = pick(searchParams.get('sort'), SORTS, 'name');
   const order = SORTS.find((s) => s.value === sort).order;
   const isFiltered = params.isFiltered || stock !== 'all' || unit || state !== 'active';
+  const customized = isFiltered || sort !== 'name';
 
   const apiParams = { page: params.page, limit: params.limit, search: params.search, stock, unit, status: state, sort, order };
   const { data, isLoading, isFetching, error, refetch } = useQuery({
@@ -104,33 +105,31 @@ export default function ProductsPage() {
       </StatGrid>
 
       <Card>
-        <Box sx={{ p: cardPadding, display: 'grid', gap: 1.5 }}>
+        <Box sx={{ p: cardPadding }}>
           <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
             <SearchField value={params.search} onSearch={params.setSearch} placeholder="Search products…" sx={{ flex: '1 1 260px', maxWidth: { sm: 420 } }} />
-            <TextField select label="Unit" value={unit} onChange={(e) => params.setFilter({ unit: e.target.value })} sx={{ width: { xs: 'calc(50% - 6px)', sm: 150 } }}>
-              <MenuItem value="">All units</MenuItem>
+            {/* "all" stands for no unit filter, so the select always shows a value and its label floats like the others. */}
+            <TextField select label="Unit" value={unit || 'all'} onChange={(e) => params.setFilter({ unit: e.target.value === 'all' ? '' : e.target.value })} sx={{ width: { xs: 'calc(50% - 6px)', sm: 150 } }}>
+              <MenuItem value="all">All units</MenuItem>
               {UNIT_OPTIONS.map((u) => <MenuItem key={u.value} value={u.value}>{u.label}</MenuItem>)}
+            </TextField>
+            <TextField select label="Stock" value={stock} onChange={(e) => params.setFilter({ stock: e.target.value === 'all' ? '' : e.target.value })} sx={{ width: { xs: 'calc(50% - 6px)', sm: 160 } }}>
+              {STOCK_FILTERS.map((f) => <MenuItem key={f.value} value={f.value}>{f.label}</MenuItem>)}
             </TextField>
             <TextField select label="Status" value={state} onChange={(e) => params.setFilter({ state: e.target.value === 'active' ? '' : e.target.value })} sx={{ width: { xs: 'calc(50% - 6px)', sm: 150 } }}>
               {STATES.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
             </TextField>
-            <TextField select label="Sort by" value={sort} onChange={(e) => params.setFilter({ sort: e.target.value === 'name' ? '' : e.target.value })} sx={{ width: { xs: '100%', sm: 220 } }}>
+            <TextField select label="Sort by" value={sort} onChange={(e) => params.setFilter({ sort: e.target.value === 'name' ? '' : e.target.value })} sx={{ width: { xs: 'calc(50% - 6px)', sm: 220 } }}>
               {SORTS.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
             </TextField>
+            {customized && (
+              <Tooltip title="Reset filters">
+                <IconButton onClick={clearFilters} aria-label="Reset filters" sx={{ border: 1, borderColor: 'divider' }}>
+                  <RotateCcw size={18} />
+                </IconButton>
+              </Tooltip>
+            )}
           </Box>
-          <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1, alignItems: 'center' }}>
-            {STOCK_FILTERS.map((f) => (
-              <Chip
-                key={f.value}
-                label={f.label}
-                clickable
-                color={stock === f.value ? 'primary' : 'default'}
-                variant={stock === f.value ? 'filled' : 'outlined'}
-                onClick={() => params.setFilter({ stock: f.value === 'all' ? '' : f.value })}
-              />
-            ))}
-            {isFiltered && <Button size="small" onClick={clearFilters}>Clear filters</Button>}
-          </Stack>
         </Box>
         {isFetching && !isLoading ? <LinearProgress sx={{ height: 2 }} /> : <Box sx={{ height: 2 }} />}
 
@@ -141,7 +140,7 @@ export default function ProductsPage() {
             {/* Phones: one card per product. */}
             <Box sx={{ display: { xs: 'block', md: 'none' }, borderTop: 1, borderColor: 'divider' }}>
               {isLoading && <Box sx={{ p: 2 }}><Typography color="text.secondary">Loading products…</Typography></Box>}
-              {!isLoading && !rows.length && <EmptyList isFiltered={isFiltered} canAdd={can(P.PRODUCTS_MANAGE)} onAdd={() => setFormOpen(true)} />}
+              {!isLoading && !rows.length && <EmptyList isFiltered={isFiltered} canAdd={can(P.PRODUCTS_MANAGE)} onAdd={() => setFormOpen(true)} onReset={clearFilters} />}
               {rows.map((p) => (
                 <Box
                   key={p._id}
@@ -186,7 +185,7 @@ export default function ProductsPage() {
                   {isLoading && <TableSkeletonRows columns={COLUMNS} rows={8} />}
                   {!isLoading && !rows.length && (
                     <TableMessageRow columns={COLUMNS}>
-                      <EmptyList isFiltered={isFiltered} canAdd={can(P.PRODUCTS_MANAGE)} onAdd={() => setFormOpen(true)} />
+                      <EmptyList isFiltered={isFiltered} canAdd={can(P.PRODUCTS_MANAGE)} onAdd={() => setFormOpen(true)} onReset={clearFilters} />
                     </TableMessageRow>
                   )}
                   {rows.map((p) => (
@@ -225,9 +224,14 @@ export default function ProductsPage() {
   );
 }
 
-function EmptyList({ isFiltered, canAdd, onAdd }) {
+function EmptyList({ isFiltered, canAdd, onAdd, onReset }) {
   return isFiltered ? (
-    <EmptyState icon={Package} title="No matching products" description="Try another search or clear the filters." />
+    <EmptyState
+      icon={Package}
+      title="No matching products"
+      description="Try another search or filter."
+      action={<Button variant="outlined" startIcon={<RotateCcw size={18} />} onClick={onReset}>Reset filters</Button>}
+    />
   ) : (
     <EmptyState
       icon={Package}

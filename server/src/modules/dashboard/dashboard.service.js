@@ -6,7 +6,7 @@ import { Company } from '../../models/Company.js';
 import { Product } from '../../models/Product.js';
 import { SupplierPayment } from '../../models/SupplierPayment.js';
 import { env } from '../../config/env.js';
-import { DOC_STATUS, PAYMENT_KIND, PAYMENT_MODES, STOCK_LEVEL } from '../../constants/index.js';
+import { PAYMENT_KIND, PAYMENT_MODES, STOCK_LEVEL } from '../../constants/index.js';
 import { roundMoney } from '../../utils/money.js';
 import { dateRange } from '../../utils/query.js';
 import { monthRange, todayRange, zonedMidnight } from '../../utils/timezone.js';
@@ -14,7 +14,9 @@ import { cached } from '../../services/cache.js';
 import { lowStockProducts } from '../products/product.service.js';
 
 const TZ = env.APP_TIMEZONE;
-const ACTIVE = { status: DOC_STATUS.ACTIVE };
+// Live bills: binned ones are already settled and never count. Purchases have no bin.
+const LIVE_BILLS = { deletedAt: null };
+const ALL = {};
 const r2 = (v) => roundMoney(v ?? 0);
 
 const withDate = (base, from, to, field = 'date') => {
@@ -54,33 +56,107 @@ async function collected(from, to) {
   return r2(row?.amount);
 }
 
+const TOP_DUE = 5;
+
+/** Current customer balances, straight from the running totals on each customer. */
+async function currentBalances() {
+  const [[row], topDue] = await Promise.all([
+    Customer.aggregate([
+      {
+        $group: {
+          _id: null,
+          outstanding: { $sum: '$stats.outstanding' },
+          advance: { $sum: '$advanceBalance' },
+          customers: { $sum: 1 },
+          withDue: { $sum: { $cond: [{ $gt: ['$stats.outstanding', 0] }, 1, 0] } },
+          withAdvance: { $sum: { $cond: [{ $gt: ['$advanceBalance', 0] }, 1, 0] } },
+        },
+      },
+    ]),
+    Customer.find({ 'stats.outstanding': { $gt: 0 } }).sort({ 'stats.outstanding': -1, _id: -1 }).limit(TOP_DUE).select('name phone stats.outstanding advanceBalance').lean(),
+  ]);
+  return { totals: row ?? {}, topDue };
+}
+
+/**
+ * Customer balances as they stood at `at`, rebuilt from bills and the append-only payment ledger.
+ *  - due:     bills dated by `at` that were still active then, less what was settled on bills by `at`
+ *  - advance: deposits less advance used and refunded by `at`
+ * A bill edited after `at` counts at its current total (old totals are not kept).
+ */
+async function balancesAsOf(at) {
+  const [billed, ledger, customers] = await Promise.all([
+    Bill.aggregate([
+      { $match: { date: { $lte: at }, $or: [{ deletedAt: null }, { deletedAt: { $gt: at } }] } },
+      { $group: { _id: '$customer', total: { $sum: '$total' } } },
+    ]),
+    Payment.aggregate([
+      { $match: { date: { $lte: at } } },
+      {
+        $group: {
+          _id: '$customer',
+          settled: { $sum: { $cond: [{ $in: ['$kind', [PAYMENT_KIND.BILL_PAYMENT, PAYMENT_KIND.ADVANCE_APPLIED]] }, '$amount', 0] } },
+          advance: {
+            $sum: {
+              $switch: {
+                branches: [
+                  { case: { $eq: ['$kind', PAYMENT_KIND.ADVANCE_DEPOSIT] }, then: '$amount' },
+                  { case: { $in: ['$kind', [PAYMENT_KIND.ADVANCE_APPLIED, PAYMENT_KIND.ADVANCE_REFUND]] }, then: { $multiply: ['$amount', -1] } },
+                ],
+                default: 0,
+              },
+            },
+          },
+        },
+      },
+    ]),
+    Customer.countDocuments(),
+  ]);
+
+  const byCustomer = new Map();
+  const entry = (id) => {
+    const key = String(id);
+    if (!byCustomer.has(key)) byCustomer.set(key, { total: 0, settled: 0, advance: 0 });
+    return byCustomer.get(key);
+  };
+  for (const b of billed) entry(b._id).total += b.total;
+  for (const p of ledger) Object.assign(entry(p._id), { settled: p.settled, advance: p.advance });
+
+  const totals = { outstanding: 0, advance: 0, customers, withDue: 0, withAdvance: 0 };
+  const owing = [];
+  for (const [id, c] of byCustomer) {
+    const due = r2(c.total - c.settled);
+    const advance = r2(c.advance);
+    if (due > 0) { totals.outstanding += due; totals.withDue += 1; owing.push({ id, due, advance }); }
+    if (advance > 0) { totals.advance += advance; totals.withAdvance += 1; }
+  }
+
+  // Same shape as the live list: name, phone, stats.outstanding and advanceBalance as of `at`.
+  owing.sort((a, b) => b.due - a.due || (a.id < b.id ? 1 : -1));
+  const top = owing.slice(0, TOP_DUE);
+  const info = new Map((await Customer.find({ _id: { $in: top.map((t) => t.id) } }).select('name phone').lean()).map((c) => [String(c._id), c]));
+  const topDue = top
+    .filter((t) => info.has(t.id))
+    .map((t) => ({ ...info.get(t.id), stats: { outstanding: t.due }, advanceBalance: t.advance }));
+  return { totals, topDue };
+}
+
 export function billingDashboard({ from, to }) {
   return cached(`dash:billing:${from?.toISOString()}:${to?.toISOString()}`, async () => {
     const today = todayRange();
     const month = monthRange();
-    const billMatch = withDate(ACTIVE, from, to);
+    const billMatch = withDate(LIVE_BILLS, from, to);
 
-    const [period, todayTotals, monthTotals, collectedPeriod, collectedToday, balances, statusRows, cancelled, modes, refunds, topProducts, recentBills, topDue, lowStock] =
+    const [period, todayTotals, monthTotals, collectedPeriod, collectedToday, balances, statusRows, modes, refunds, topProducts, recentBills, lowStock] =
       await Promise.all([
         billTotals(billMatch),
-        billTotals(withDate(ACTIVE, today.from, today.to)),
-        billTotals(withDate(ACTIVE, month.from, month.to)),
+        billTotals(withDate(LIVE_BILLS, today.from, today.to)),
+        billTotals(withDate(LIVE_BILLS, month.from, month.to)),
         collected(from, to),
         collected(today.from, today.to),
-        Customer.aggregate([
-          {
-            $group: {
-              _id: null,
-              outstanding: { $sum: '$stats.outstanding' },
-              advance: { $sum: '$advanceBalance' },
-              customers: { $sum: 1 },
-              withDue: { $sum: { $cond: [{ $gt: ['$stats.outstanding', 0] }, 1, 0] } },
-              withAdvance: { $sum: { $cond: [{ $gt: ['$advanceBalance', 0] }, 1, 0] } },
-            },
-          },
-        ]),
+        // A period that has already ended shows balances as they stood at its end.
+        to && to < new Date() ? balancesAsOf(to) : currentBalances(),
         Bill.aggregate([{ $match: billMatch }, { $group: { _id: '$paymentStatus', count: { $sum: 1 }, amount: { $sum: '$total' }, due: { $sum: '$balanceDue' } } }]),
-        Bill.countDocuments(withDate({ status: DOC_STATUS.CANCELLED }, from, to)),
         Payment.aggregate([
           { $match: withDate(REAL_IN, from, to) },
           { $group: { _id: '$mode', amount: { $sum: '$amount' }, count: { $sum: 1 } } },
@@ -106,8 +182,7 @@ export function billingDashboard({ from, to }) {
           { $sort: { amount: -1 } },
           { $limit: 6 },
         ]),
-        Bill.find(ACTIVE).sort({ date: -1, _id: -1 }).limit(6).select('billNo date customerName total balanceDue paymentStatus').lean(),
-        Customer.find({ 'stats.outstanding': { $gt: 0 } }).sort({ 'stats.outstanding': -1, _id: -1 }).limit(5).select('name phone stats.outstanding advanceBalance').lean(),
+        Bill.find(LIVE_BILLS).sort({ date: -1, _id: -1 }).limit(6).select('billNo date customerName total balanceDue paymentStatus').lean(),
         lowStockProducts(8),
       ]);
 
@@ -115,14 +190,14 @@ export function billingDashboard({ from, to }) {
     const productIds = topProducts.filter((p) => p.product).map((p) => p.product);
     const names = new Map((await Product.find({ _id: { $in: productIds } }).select('name').lean()).map((p) => [String(p._id), p.name]));
 
-    const bal = balances[0] ?? {};
+    const { totals: bal, topDue } = balances;
     const status = Object.fromEntries(['paid', 'partial', 'unpaid'].map((s) => {
       const row = statusRows.find((x) => x._id === s);
       return [s, { count: row?.count ?? 0, amount: r2(row?.amount), due: r2(row?.due) }];
     }));
 
     return {
-      period: { ...period, collected: collectedPeriod, refunded: r2(refunds[0]?.amount), averageBill: period.bills ? r2(period.sales / period.bills) : 0, cancelled },
+      period: { ...period, collected: collectedPeriod, refunded: r2(refunds[0]?.amount), averageBill: period.bills ? r2(period.sales / period.bills) : 0 },
       today: { ...todayTotals, collected: collectedToday },
       month: monthTotals,
       balances: {
@@ -158,7 +233,7 @@ export function billingMonthly(year) {
     const month = { $month: { date: '$date', timezone: TZ } };
     const [bills, money] = await Promise.all([
       Bill.aggregate([
-        { $match: withDate(ACTIVE, from, to) },
+        { $match: withDate(LIVE_BILLS, from, to) },
         { $group: { _id: month, sales: { $sum: '$total' }, bills: { $sum: 1 }, due: { $sum: '$balanceDue' } } },
       ]),
       Payment.aggregate([{ $match: withDate(REAL_IN, from, to) }, { $group: { _id: month, collected: { $sum: '$amount' } } }]),
@@ -178,7 +253,7 @@ export function billingYearly() {
   return cached('dash:billing:yearly', async () => {
     const year = { $year: { date: '$date', timezone: TZ } };
     const [bills, money] = await Promise.all([
-      Bill.aggregate([{ $match: ACTIVE }, { $group: { _id: year, sales: { $sum: '$total' }, bills: { $sum: 1 }, due: { $sum: '$balanceDue' } } }, { $sort: { _id: 1 } }]),
+      Bill.aggregate([{ $match: LIVE_BILLS }, { $group: { _id: year, sales: { $sum: '$total' }, bills: { $sum: 1 }, due: { $sum: '$balanceDue' } } }, { $sort: { _id: 1 } }]),
       Payment.aggregate([{ $match: REAL_IN }, { $group: { _id: year, collected: { $sum: '$amount' } } }]),
     ]);
     const moneyBy = new Map(money.map((m) => [m._id, m.collected]));
@@ -191,12 +266,12 @@ export function billingYearly() {
 export function purchaseDashboard({ from, to }) {
   return cached(`dash:purchase:${from?.toISOString()}:${to?.toISOString()}`, async () => {
     const month = monthRange();
-    const match = withDate(ACTIVE, from, to);
+    const match = withDate(ALL, from, to);
     const paidMatch = withDate({ voidedAt: null }, from, to);
 
     const [period, monthRow, paid, suppliers, byCompany, products, recent, pending, stock, lowStock] = await Promise.all([
       Purchase.aggregate([{ $match: match }, { $group: { _id: null, amount: { $sum: '$total' }, count: { $sum: 1 }, due: { $sum: '$balanceDue' } } }]),
-      Purchase.aggregate([{ $match: withDate(ACTIVE, month.from, month.to) }, { $group: { _id: null, amount: { $sum: '$total' }, count: { $sum: 1 } } }]),
+      Purchase.aggregate([{ $match: withDate(ALL, month.from, month.to) }, { $group: { _id: null, amount: { $sum: '$total' }, count: { $sum: 1 } } }]),
       SupplierPayment.aggregate([
         { $match: paidMatch },
         { $group: { _id: '$mode', amount: { $sum: '$amount' }, count: { $sum: 1 } } },
@@ -224,8 +299,8 @@ export function purchaseDashboard({ from, to }) {
         { $sort: { amount: -1 } },
         { $limit: 6 },
       ]),
-      Purchase.find(ACTIVE).sort({ date: -1, _id: -1 }).limit(6).select('purchaseNo invoiceNo date companyName total balanceDue paymentStatus').lean(),
-      Company.find({ 'stats.outstanding': { $gt: 0 } }).sort({ 'stats.outstanding': -1, _id: -1 }).limit(6).select('name phone stats.outstanding lastPurchaseAt').lean(),
+      Purchase.find(ALL).sort({ date: -1, _id: -1 }).limit(6).select('purchaseNo invoiceNo date companyName total balanceDue paymentStatus').lean(),
+      Company.find({ 'stats.outstanding': { $gt: 0 } }).sort({ 'stats.outstanding': -1, _id: -1 }).limit(6).select('name stats.outstanding lastPurchaseAt').lean(),
       Product.aggregate([
         { $match: { isActive: true } },
         {
@@ -268,7 +343,7 @@ export function purchaseMonthly(year) {
     const month = { $month: { date: '$date', timezone: TZ } };
     const [rows, paid] = await Promise.all([
       Purchase.aggregate([
-        { $match: withDate(ACTIVE, from, to) },
+        { $match: withDate(ALL, from, to) },
         { $group: { _id: month, amount: { $sum: '$total' }, count: { $sum: 1 }, due: { $sum: '$balanceDue' } } },
       ]),
       SupplierPayment.aggregate([{ $match: withDate({ voidedAt: null }, from, to) }, { $group: { _id: month, paid: { $sum: '$amount' } } }]),
@@ -288,7 +363,7 @@ export function purchaseYearly() {
   return cached('dash:purchase:yearly', async () => {
     const year = { $year: { date: '$date', timezone: TZ } };
     const [rows, paid] = await Promise.all([
-      Purchase.aggregate([{ $match: ACTIVE }, { $group: { _id: year, amount: { $sum: '$total' }, count: { $sum: 1 }, due: { $sum: '$balanceDue' } } }, { $sort: { _id: 1 } }]),
+      Purchase.aggregate([{ $match: ALL }, { $group: { _id: year, amount: { $sum: '$total' }, count: { $sum: 1 }, due: { $sum: '$balanceDue' } } }, { $sort: { _id: 1 } }]),
       SupplierPayment.aggregate([{ $match: { voidedAt: null } }, { $group: { _id: year, paid: { $sum: '$amount' } } }]),
     ]);
     const paidBy = new Map(paid.map((x) => [x._id, x.paid]));

@@ -2,15 +2,16 @@ import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Alert, Box, Button, Card, Chip, Divider, IconButton, Link, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography,
+  Box, Button, Card, Chip, Divider, IconButton, Link, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material';
-import { Ban, Building2, CalendarDays, FileText, HandCoins, History, Pencil, ReceiptText, Undo2, Wallet } from 'lucide-react';
+import { Building2, CalendarDays, FileText, HandCoins, History, Pencil, ReceiptText, Trash2, Undo2, Wallet } from 'lucide-react';
 import { purchaseApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { PaymentDialog } from '../../components/common/PaymentDialog';
 import { PaymentStatusChip } from '../../components/common/StatusChip';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { DetailPageSkeleton } from '../../components/common/Skeletons';
 import { EmptyState, ErrorState } from '../../components/common/TableStates';
 import { useApiMutation } from '../../hooks/useApiMutation';
@@ -62,7 +63,7 @@ function ItemsCard({ purchase }) {
         <Table size="small" aria-label="Purchase items">
           <TableHead>
             <TableRow>
-              <TableCell sx={{ width: 48 }}>#</TableCell>
+              <TableCell sx={{ width: 76, whiteSpace: 'nowrap' }}>Sr. No.</TableCell>
               <TableCell>Product</TableCell>
               <TableCell align="right">Qty</TableCell>
               <TableCell align="right">Rate</TableCell>
@@ -87,7 +88,7 @@ function ItemsCard({ purchase }) {
           <TotalLine label="Total" strong><Typography variant="kpi" color="primary.main">{formatCurrency(purchase.total)}</Typography></TotalLine>
           <TotalLine label="Paid"><Money value={purchase.paidAmount} /></TotalLine>
           <Divider sx={{ my: 0.75 }} />
-          <TotalLine label="Due to supplier"><Money value={purchase.status === 'cancelled' ? 0 : purchase.balanceDue} tone="due" strong /></TotalLine>
+          <TotalLine label="Due to supplier"><Money value={purchase.balanceDue} tone="due" strong /></TotalLine>
         </Box>
       </Box>
     </Card>
@@ -125,7 +126,7 @@ function PaymentsCard({ purchase, canManage, onVoid }) {
                     </Typography>
                   )}
                 </Box>
-                {canManage && !voided && purchase.status !== 'cancelled' && (
+                {canManage && !voided && (
                   <Tooltip title="Void payment">
                     <IconButton aria-label={`Void payment of ${formatCurrency(p.amount)}`} color="error" onClick={() => onVoid(p)}>
                       <Undo2 size={18} />
@@ -147,7 +148,7 @@ export default function PurchaseDetailPage() {
   const { can } = usePermission();
   const canManage = can(P.PURCHASES_MANAGE);
   const [payOpen, setPayOpen] = useState(false);
-  const [cancelOpen, setCancelOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [voiding, setVoiding] = useState(null);
 
   const { data: purchase, isLoading, error, refetch } = useQuery({
@@ -156,13 +157,12 @@ export default function PurchaseDetailPage() {
   });
 
   const pay = useApiMutation((body) => purchaseApi.addPayment(id, body), { successMessage: 'Payment recorded' });
-  const cancel = useApiMutation((reason) => purchaseApi.cancel(id, { reason }), { successMessage: 'Purchase cancelled and stock removed' });
+  const remove = useApiMutation(() => purchaseApi.remove(id), { onSuccess: () => navigate(ROUTES.PURCHASES, { replace: true }) });
   const voidPayment = useApiMutation(({ paymentId, reason }) => purchaseApi.voidPayment(id, paymentId, { reason }), { successMessage: 'Payment voided' });
 
   if (isLoading) return <DetailPageSkeleton />;
   if (error) return <Card><ErrorState message={getErrorMessage(error)} onRetry={refetch} /></Card>;
 
-  const active = purchase.status !== 'cancelled';
   const hasPaid = purchase.paidAmount > 0;
 
   return (
@@ -171,9 +171,9 @@ export default function PurchaseDetailPage() {
         breadcrumbs={[{ label: 'Purchases', to: ROUTES.PURCHASES }, { label: purchase.purchaseNo }]}
         title={purchase.purchaseNo}
         subtitle={`${purchase.companyName} · ${formatDate(purchase.date)}`}
-        actions={canManage && active && (
+        actions={canManage && (
           <>
-            <Button variant="outlined" color="error" startIcon={<Ban size={18} />} onClick={() => setCancelOpen(true)}>Cancel</Button>
+            <Button variant="outlined" color="error" startIcon={<Trash2 size={18} />} onClick={() => setDeleteOpen(true)}>Delete</Button>
             <Button variant="outlined" startIcon={<Pencil size={18} />} onClick={() => navigate(ROUTES.purchaseEdit(id))}>Edit</Button>
             {purchase.balanceDue > 0 && (
               <Button variant="contained" startIcon={<HandCoins size={18} />} onClick={() => setPayOpen(true)}>Record payment</Button>
@@ -182,20 +182,12 @@ export default function PurchaseDetailPage() {
         )}
       />
 
-      {!active && (
-        <Alert severity="error" variant="outlined" sx={{ mb: 2.5, bgcolor: 'background.paper' }}>
-          This purchase was cancelled{purchase.cancelledAt ? ` on ${formatDateTime(purchase.cancelledAt)}` : ''}
-          {purchase.cancelledByName ? ` by ${purchase.cancelledByName}` : ''}. Its stock has been removed.
-          {purchase.cancelReason ? ` Reason: ${purchase.cancelReason}` : ''}
-        </Alert>
-      )}
-
       <Box sx={{ display: 'grid', gap: { xs: 2, sm: 2.5 }, gridTemplateColumns: { xs: 'minmax(0,1fr)', lg: 'minmax(0, 8fr) minmax(0, 4fr)' }, alignItems: 'start' }}>
         <Box sx={{ display: 'grid', gap: { xs: 2, sm: 2.5 } }}>
           <Card sx={{ p: cardPadding }}>
             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 2 }}>
               <Typography variant="subtitle1">Purchase details</Typography>
-              <PaymentStatusChip status={purchase.paymentStatus} cancelled={!active} />
+              <PaymentStatusChip status={purchase.paymentStatus} />
             </Box>
             <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>
               <InfoItem icon={Building2} label="Company">
@@ -236,24 +228,20 @@ export default function PurchaseDetailPage() {
         max={purchase.balanceDue}
         confirmLabel="Record payment"
         withReference
-        note
         onSubmit={(values) => pay.mutateAsync(values)}
       />
 
-      <ReasonDialog
-        open={cancelOpen}
-        onClose={() => setCancelOpen(false)}
-        title={`Cancel ${purchase.purchaseNo}?`}
-        message="Cancelling removes these quantities from stock. The purchase stays on record, marked cancelled. This cannot be undone."
-        confirmLabel="Cancel purchase"
-        onConfirm={(reason) => cancel.mutateAsync(reason)}
-      >
-        {hasPaid && (
-          <Alert severity="warning" variant="outlined" sx={{ mb: 2 }}>
-            {formatCurrency(purchase.paidAmount)} has been paid against this purchase. Void those payments first, then cancel.
-          </Alert>
-        )}
-      </ReasonDialog>
+      <ConfirmDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title={`Delete ${purchase.purchaseNo}?`}
+        message={hasPaid
+          ? `${formatCurrency(purchase.paidAmount)} has been paid against this purchase. Void those payments first, then delete it.`
+          : 'This removes these quantities from stock and deletes the purchase for good. This cannot be undone.'}
+        confirmLabel="Delete purchase"
+        loading={remove.isPending}
+        onConfirm={hasPaid ? undefined : () => remove.mutate()}
+      />
 
       <ReasonDialog
         open={Boolean(voiding)}

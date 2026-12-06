@@ -23,7 +23,7 @@ const SORTS = {
 };
 
 const phoneTaken = () =>
-  ApiError.conflict('A customer with this mobile number already exists', [{ field: 'phone', message: 'Mobile number already in use' }]);
+  ApiError.conflict('A customer with this contact number already exists', [{ field: 'phone', message: 'Contact number already in use' }]);
 
 function searchFilter(search) {
   if (!search) return {};

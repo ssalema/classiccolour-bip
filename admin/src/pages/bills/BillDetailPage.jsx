@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Link as RouterLink, useParams, useSearchParams } from 'react-router';
+import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
   Alert, Box, Button, Card, CircularProgress, Divider, Link, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   Typography,
 } from '@mui/material';
-import { Ban, CircleDollarSign, Download, Pencil, Printer } from 'lucide-react';
+import { ArchiveRestore, CircleDollarSign, Pencil, Printer, Trash2 } from 'lucide-react';
 import { billApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { useApiMutation } from '../../hooks/useApiMutation';
@@ -22,14 +22,15 @@ import { PaymentDialog } from '../../components/common/PaymentDialog';
 import { PaymentStatusChip } from '../../components/common/StatusChip';
 import { ErrorState } from '../../components/common/TableStates';
 import { ScaledBillPreview } from '../../components/bill/ScaledBillPreview';
-import { CancelBillDialog } from './CancelBillDialog';
+import { DeleteBillDialog } from './DeleteBillDialog';
+import { BillExportMenu } from '../../components/bill/BillRowActions';
 import { ModificationHistory, PaymentHistory } from './BillHistory';
 
 function Field({ label, children }) {
   return (
     <Box sx={{ minWidth: 0 }}>
       <Typography variant="caption" color="text.secondary">{label}</Typography>
-      <Typography variant="body2" component="div" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{children || '—'}</Typography>
+      <Typography variant="body2" component="div" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{children || 'NA'}</Typography>
     </Box>
   );
 }
@@ -53,7 +54,7 @@ function ItemsCard({ bill }) {
         <Table size="small" aria-label="Bill items">
           <TableHead>
             <TableRow>
-              <TableCell sx={{ width: 40 }}>Sr</TableCell>
+              <TableCell sx={{ width: 76, whiteSpace: 'nowrap' }}>Sr. No.</TableCell>
               <TableCell>Description</TableCell>
               <TableCell align="right">Qty</TableCell>
               <TableCell align="right">Rate</TableCell>
@@ -71,7 +72,7 @@ function ItemsCard({ bill }) {
                 </TableCell>
                 <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatNumber(item.qty)}{item.unit ? ` ${item.unit}` : ''}</TableCell>
                 <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatCurrency(item.rate)}</TableCell>
-                <TableCell align="right">{item.discountPercent ? formatNumber(item.discountPercent) : '—'}</TableCell>
+                <TableCell align="right">{item.discountPercent ? formatNumber(item.discountPercent) : 'NA'}</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{formatCurrency(item.amount)}</TableCell>
               </TableRow>
             ))}
@@ -90,11 +91,10 @@ function ItemsCard({ bill }) {
 }
 
 function PaymentSummary({ bill }) {
-  const cancelled = bill.status === 'cancelled';
   const account = bill.customerAccount;
   return (
     <Card sx={{ p: cardPadding }}>
-      <SectionHeader title="Payment" action={<PaymentStatusChip status={bill.paymentStatus} cancelled={cancelled} />} />
+      <SectionHeader title="Payment" action={<PaymentStatusChip status={bill.paymentStatus} />} />
       <Stack spacing={0.75}>
         <Row label="Bill total" value={formatCurrency(bill.total)} />
         <Row label="Paid (cash)" value={formatCurrency(bill.paidAmount)} />
@@ -102,9 +102,9 @@ function PaymentSummary({ bill }) {
         <Divider sx={{ my: 0.5 }} />
         <Row
           label="Balance due"
-          value={cancelled ? '—' : formatCurrency(bill.balanceDue)}
+          value={formatCurrency(bill.balanceDue)}
           strong
-          tone={!cancelled && bill.balanceDue > 0 ? 'error.main' : 'success.main'}
+          tone={bill.balanceDue > 0 ? 'error.main' : 'success.main'}
         />
       </Stack>
       {account && (
@@ -137,7 +137,8 @@ export default function BillDetailPage() {
   const { can } = usePermission();
   const actions = useBillActions();
   const [paymentOpen, setPaymentOpen] = useState(false);
-  const [cancelOpen, setCancelOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const navigate = useNavigate();
 
   const { data: bill, isLoading, error, refetch } = useQuery({
     queryKey: queryKeys.bills.detail(id),
@@ -145,7 +146,7 @@ export default function BillDetailPage() {
   });
 
   const payMutation = useApiMutation((body) => billApi.addPayment(id, body));
-  const cancelMutation = useApiMutation((body) => billApi.cancel(id, body));
+  const restoreMutation = useApiMutation(() => billApi.restore(id));
 
   const justSaved = searchParams.get('print') === '1';
   const dismissSaved = () =>
@@ -174,32 +175,26 @@ export default function BillDetailPage() {
     );
   }
 
-  const cancelled = bill.status === 'cancelled';
+  const deleted = Boolean(bill.deletedAt);
   const advance = bill.customerAccount?.advanceBalance ?? 0;
   const printing = actions.isBusy(bill, 'print');
-  const downloading = actions.isBusy(bill, 'pdf');
 
   const headerActions = (
     <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1, justifyContent: { sm: 'flex-end' } }} onMouseEnter={() => actions.prefetch(bill)}>
-      <Button variant="outlined" startIcon={printing ? <CircularProgress size={16} /> : <Printer size={18} />} disabled={printing} onClick={() => actions.print(bill)}>
-        Print
-      </Button>
-      <Button variant="outlined" startIcon={downloading ? <CircularProgress size={16} /> : <Download size={18} />} disabled={downloading} onClick={() => actions.downloadPdf(bill)}>
-        PDF
-      </Button>
-      {can(P.BILLS_EDIT) && !cancelled && (
+      <BillExportMenu bill={bill} actions={actions} variant="button" />
+      {can(P.BILLS_EDIT) && !deleted && (
         <Button variant="outlined" component={RouterLink} to={ROUTES.billEdit(bill._id)} startIcon={<Pencil size={18} />}>
           Edit
         </Button>
       )}
-      {can(P.PAYMENTS_RECORD) && !cancelled && bill.balanceDue > 0 && (
+      {can(P.PAYMENTS_RECORD) && !deleted && bill.balanceDue > 0 && (
         <Button variant="contained" startIcon={<CircleDollarSign size={18} />} onClick={() => setPaymentOpen(true)}>
           Record payment
         </Button>
       )}
-      {can(P.BILLS_CANCEL) && !cancelled && (
-        <Button variant="outlined" color="error" startIcon={<Ban size={18} />} onClick={() => setCancelOpen(true)}>
-          Cancel bill
+      {can(P.BILLS_DELETE) && !deleted && (
+        <Button variant="outlined" color="error" startIcon={<Trash2 size={18} />} onClick={() => setDeleteOpen(true)}>
+          Delete
         </Button>
       )}
     </Stack>
@@ -209,7 +204,7 @@ export default function BillDetailPage() {
     <>
       <PageHeader title={`Bill ${bill.billNo}`} subtitle={`${bill.customerName} · ${formatDate(bill.date)}`} breadcrumbs={crumbs} actions={headerActions} />
 
-      {justSaved && !cancelled && (
+      {justSaved && !deleted && (
         <Alert
           severity="success"
           onClose={dismissSaved}
@@ -227,10 +222,24 @@ export default function BillDetailPage() {
         </Alert>
       )}
 
-      {cancelled && (
-        <Alert severity="error" variant="outlined" sx={{ mb: 2.5 }}>
-          Cancelled {bill.cancelledAt ? `on ${formatDateTime(bill.cancelledAt)}` : ''}{bill.cancelledByName ? ` by ${bill.cancelledByName}` : ''}.
-          {bill.cancelReason && <> Reason: {bill.cancelReason}</>}
+      {deleted && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2.5, alignItems: 'center' }}
+          action={can(P.BILLS_DELETE) && (
+            <Button
+              color="inherit"
+              size="small"
+              startIcon={restoreMutation.isPending ? <CircularProgress size={16} color="inherit" /> : <ArchiveRestore size={16} />}
+              disabled={restoreMutation.isPending}
+              onClick={() => restoreMutation.mutate()}
+              sx={{ mr: 1 }}
+            >
+              Restore
+            </Button>
+          )}
+        >
+          In the recycle bin since {formatDateTime(bill.deletedAt)}{bill.deletedByName ? ` (deleted by ${bill.deletedByName})` : ''}.
         </Alert>
       )}
 
@@ -246,12 +255,11 @@ export default function BillDetailPage() {
                   <Link component={RouterLink} to={ROUTES.customerDetail(bill.customer?._id ?? bill.customer)} underline="hover">{bill.customerName}</Link>
                 ) : bill.customerName}
               </Field>
-              <Field label="Mobile">{formatPhone(bill.customerPhone)}</Field>
-              <Field label="Delivery person">
-                {[bill.deliveryPerson?.name, bill.deliveryPerson?.phone && formatPhone(bill.deliveryPerson.phone)].filter(Boolean).join(' · ')}
-              </Field>
+              <Field label="Contact">{formatPhone(bill.customerPhone)}</Field>
+              <Field label="Delivery person">{bill.deliveryPerson?.name}</Field>
+              <Field label="Delivery contact">{bill.deliveryPerson?.phone && formatPhone(bill.deliveryPerson.phone)}</Field>
+              <Field label="Address">{bill.customerAddress}</Field>
               <Field label="Created by">{bill.createdByName}</Field>
-              {bill.customerAddress && <Box sx={{ gridColumn: '1 / -1' }}><Field label="Address">{bill.customerAddress}</Field></Box>}
               {bill.notes && <Box sx={{ gridColumn: '1 / -1' }}><Field label="Notes">{bill.notes}</Field></Box>}
             </Box>
           </Card>
@@ -278,11 +286,10 @@ export default function BillDetailPage() {
         onSubmit={(values) => payMutation.mutateAsync(values)}
       />
 
-      <CancelBillDialog
-        open={cancelOpen}
-        onClose={() => setCancelOpen(false)}
-        bill={bill}
-        onSubmit={(values) => cancelMutation.mutateAsync(values)}
+      <DeleteBillDialog
+        bill={deleteOpen ? bill : null}
+        onClose={() => setDeleteOpen(false)}
+        onDeleted={() => navigate(ROUTES.BILLS, { replace: true })}
       />
     </>
   );

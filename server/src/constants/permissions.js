@@ -4,7 +4,7 @@ export const PERMISSIONS = Object.freeze({
   BILLS_VIEW: 'bills.view',
   BILLS_CREATE: 'bills.create',
   BILLS_EDIT: 'bills.edit',
-  BILLS_CANCEL: 'bills.cancel',
+  BILLS_DELETE: 'bills.delete',
   PAYMENTS_RECORD: 'payments.record',
   CUSTOMERS_VIEW: 'customers.view',
   CUSTOMERS_MANAGE: 'customers.manage',
@@ -18,7 +18,6 @@ export const PERMISSIONS = Object.freeze({
   STOCK_ADJUST: 'stock.adjust',
   SETTINGS_MANAGE: 'settings.manage',
   USERS_MANAGE: 'users.manage',
-  AUDIT_VIEW: 'audit.view',
 });
 
 /** There are no roles: every active user can do everything. Checks stay so routes keep one place to guard. */

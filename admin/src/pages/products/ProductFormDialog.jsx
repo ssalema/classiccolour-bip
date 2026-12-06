@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { useSnackbar } from 'notistack';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -11,6 +12,8 @@ import { useApiMutation } from '../../hooks/useApiMutation';
 import { applyServerErrors } from '../../utils/errors';
 import { DialogCloseButton } from '../../components/common/DialogCloseButton';
 import { DialogFooter } from '../../components/common/DialogFooter';
+import { ImagePickerBox } from '../../components/common/ImagePickerBox';
+import { getErrorMessage } from '../../utils/errors';
 
 const optionalNumber = (label) =>
   z.preprocess(
@@ -55,16 +58,28 @@ export function ProductFormDialog({ open, onClose, product, onSaved }) {
     defaultValues: toForm(product),
   });
 
+  const { enqueueSnackbar } = useSnackbar();
+  // Image change staged until Save: null (none) | { file, preview } | 'remove'.
+  const [pendingImage, setPendingImage] = useState(null);
+  const [progress, setProgress] = useState(null);
+
   useEffect(() => {
-    if (open) reset(toForm(product));
+    if (open) {
+      reset(toForm(product));
+      setPendingImage(null);
+      setProgress(null);
+    }
   }, [open, product, reset]);
 
-  const save = useApiMutation((body) => (isEdit ? productApi.update(product._id, body) : productApi.create(body)), {
-    onSuccess: (res) => {
-      onClose();
-      onSaved?.(res.data);
-    },
-  });
+  // Free the local preview when it is replaced or the dialog closes.
+  useEffect(() => () => pendingImage?.preview && URL.revokeObjectURL(pendingImage.preview), [pendingImage]);
+
+  const save = useApiMutation((body) => (isEdit ? productApi.update(product._id, body) : productApi.create(body)));
+  const uploadImage = useApiMutation(({ id, file }) => productApi.uploadImage(id, file, setProgress), { silent: true });
+  const removeImage = useApiMutation((id) => productApi.removeImage(id), { silent: true });
+
+  const savedUrl = product?.image?.url;
+  const imageSrc = pendingImage === 'remove' ? null : pendingImage?.preview || savedUrl;
 
   const unit = watch('unit');
 
@@ -78,11 +93,29 @@ export function ProductFormDialog({ open, onClose, product, onSaved }) {
       ...(unitLocked ? {} : { unit: v.unit }),
       ...(isEdit ? {} : { openingStock: v.openingStock ?? 0 }),
     };
+    let saved;
     try {
-      await save.mutateAsync(body);
+      saved = (await save.mutateAsync(body)).data;
     } catch (error) {
       applyServerErrors(error, setError);
+      return;
     }
+    // The product is saved; an image problem now is reported but does not undo it (edit to retry).
+    try {
+      if (pendingImage?.file) {
+        setProgress(0);
+        saved = (await uploadImage.mutateAsync({ id: saved._id, file: pendingImage.file })).data ?? saved;
+      } else if (pendingImage === 'remove') {
+        saved = (await removeImage.mutateAsync(saved._id)).data ?? saved;
+      }
+    } catch (error) {
+      // useApiMutation already showed why; say what state things are in.
+      enqueueSnackbar(`Product saved without the image change (${getErrorMessage(error)}). Edit it to try again.`, { variant: 'warning' });
+    } finally {
+      setProgress(null);
+    }
+    onClose();
+    onSaved?.(saved);
   });
 
   return (
@@ -150,6 +183,22 @@ export function ProductFormDialog({ open, onClose, product, onSaved }) {
               helperText={errors.openingStock?.message || 'Stock already on the shelf (optional)'}
             />
           )}
+          <Box sx={{ gridColumn: { sm: '1 / -1' } }}>
+            <Typography variant="subtitle2" sx={{ mb: 1 }}>Product image</Typography>
+            <ImagePickerBox
+              src={imageSrc}
+              alt={product?.name}
+              label="product image"
+              progress={progress}
+              disabled={isSubmitting}
+              onPick={(file) => setPendingImage({ file, preview: URL.createObjectURL(file) })}
+              onRemove={() => setPendingImage(savedUrl ? 'remove' : null)}
+              sx={{ height: 150 }}
+            />
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
+              Optional · shown in lists and the bill product picker · PNG, JPG or WEBP, up to 2 MB
+            </Typography>
+          </Box>
           {isEdit && (
             <Controller
               name="isActive"

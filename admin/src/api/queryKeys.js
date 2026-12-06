@@ -15,6 +15,7 @@ export const queryKeys = {
     all: ['bills'],
     list: (params) => ['bills', 'list', params],
     detail: (id) => ['bills', 'detail', id],
+    trash: (params) => ['bills', 'trash', params],
     nextNumber: (date) => ['bills', 'next-number', date],
     deliveryPersons: (search) => ['bills', 'delivery-persons', search],
   },
@@ -48,7 +49,6 @@ export const queryKeys = {
     detail: (id) => ['purchases', 'detail', id],
   },
   users: ['users'],
-  audit: (params) => ['audit', params],
 };
 
 /**
@@ -57,7 +57,7 @@ export const queryKeys = {
  */
 export function invalidateBusinessData(queryClient) {
   return Promise.all(
-    ['dashboard', 'bills', 'customers', 'products', 'companies', 'purchases', 'audit'].map((key) =>
+    ['dashboard', 'bills', 'customers', 'products', 'companies', 'purchases'].map((key) =>
       queryClient.invalidateQueries({ queryKey: [key] }),
     ),
   );

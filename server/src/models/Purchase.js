@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { DOC_STATUS, PAYMENT_STATUS, UNIT_VALUES } from '../constants/index.js';
+import { PAYMENT_STATUS, UNIT_VALUES } from '../constants/index.js';
 import { actorFields, historySchema } from './shared.js';
 
 const { ObjectId } = mongoose.Schema.Types;
@@ -33,10 +33,6 @@ const purchaseSchema = new mongoose.Schema(
     balanceDue: { type: Number, default: 0, min: 0 },
     paymentStatus: { type: String, enum: Object.values(PAYMENT_STATUS), default: PAYMENT_STATUS.UNPAID },
     notes: { type: String, trim: true, maxlength: 300, default: '' },
-    status: { type: String, enum: Object.values(DOC_STATUS), default: DOC_STATUS.ACTIVE },
-    cancelledAt: { type: Date, default: null },
-    cancelledByName: { type: String, default: '' },
-    cancelReason: { type: String, trim: true, maxlength: 300, default: '' },
     ...actorFields,
     history: { type: [historySchema], default: [] },
     requestId: { type: String, select: false },
@@ -46,14 +42,14 @@ const purchaseSchema = new mongoose.Schema(
 
 purchaseSchema.index({ purchaseNo: 1 }, { unique: true });
 purchaseSchema.index({ requestId: 1 }, { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } });
-// invoiceKey is set only on active purchases with an invoice number, so cancelled ones free it up.
+// invoiceKey is set only on purchases with an invoice number; deleting a purchase frees it up.
 purchaseSchema.index(
   { company: 1, invoiceKey: 1 },
   { unique: true, partialFilterExpression: { invoiceKey: { $type: 'string' } } },
 );
-purchaseSchema.index({ status: 1, date: -1, _id: -1 });
-purchaseSchema.index({ company: 1, status: 1, date: -1, _id: -1 });
-purchaseSchema.index({ status: 1, paymentStatus: 1, date: -1, _id: -1 });
-purchaseSchema.index({ 'items.product': 1, status: 1, date: -1 });
+purchaseSchema.index({ date: -1, _id: -1 });
+purchaseSchema.index({ company: 1, date: -1, _id: -1 });
+purchaseSchema.index({ paymentStatus: 1, date: -1, _id: -1 });
+purchaseSchema.index({ 'items.product': 1, date: -1 });
 
 export const Purchase = mongoose.model('Purchase', purchaseSchema);

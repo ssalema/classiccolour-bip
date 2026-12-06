@@ -2,10 +2,10 @@ import { z } from 'zod';
 import { PAYMENT_MODES, PAYMENT_STATUS } from '../../constants/index.js';
 import {
   money,
-  mobileNumber,
+  requiredContact,
   objectId,
   optionalDate,
-  optionalMobile,
+  optionalContact,
   optionalObjectId,
   optionalString,
   paginationQuery,
@@ -35,12 +35,12 @@ const itemsSchema = z.array(itemSchema).min(1, 'Add at least one item').max(100,
 const deliverySchema = z
   .object({
     name: optionalString(80),
-    phone: optionalMobile,
+    phone: optionalContact,
   })
   .default({ name: '', phone: '' });
 
 const customerSchema = z.object({
-  phone: mobileNumber,
+  phone: requiredContact,
   name: requiredString('Customer name', 120),
   address: optionalString(300),
 });
@@ -89,13 +89,6 @@ export const billPaymentSchema = z
   .refine((p) => p.amount === 0 || Boolean(p.mode), { path: ['mode'], message: 'Choose a payment method' })
   .refine((p) => p.amount > 0 || p.useAdvance, { path: ['amount'], message: 'Enter the amount received' });
 
-export const cancelBillSchema = z.object({
-  reason: requiredString('Reason', 300, 3),
-  // What happens to money already paid on the bill.
-  refundTo: z.enum(['advance', 'cash']).default('advance'),
-  refundMode: z.enum(PAYMENT_MODES).default('cash'),
-});
-
 const filterFields = {
   search: paginationQuery.search,
   from: optionalDate,
@@ -103,7 +96,7 @@ const filterFields = {
   customer: optionalObjectId,
   status: z.preprocess(
     (v) => (v === '' || v === 'all' ? undefined : v),
-    z.enum([...Object.values(PAYMENT_STATUS), 'cancelled'], { error: 'Invalid status' }).optional(),
+    z.enum(Object.values(PAYMENT_STATUS), { error: 'Invalid status' }).optional(),
   ),
 };
 
@@ -123,3 +116,22 @@ export const nextNumberQuery = z.object({ date: optionalDate });
 export const deliveryPersonsQuery = z.object({ search: paginationQuery.search });
 
 export const billIdParam = z.object({ id: objectId });
+
+/** What happens to money paid on a bill being deleted: credited to advance or refunded. */
+export const deleteBillSchema = z
+  .object({
+    refundTo: z.enum(['advance', 'cash']).default('advance'),
+    refundMode: z.enum(PAYMENT_MODES).default('cash'),
+  })
+  .default({ refundTo: 'advance', refundMode: 'cash' });
+
+export const listTrashQuery = z.object({
+  page: paginationQuery.page,
+  limit: paginationQuery.limit,
+  search: paginationQuery.search,
+});
+
+/** Ids for a bulk restore / permanent delete from the recycle bin. */
+export const bulkIdsSchema = z.object({
+  ids: z.array(objectId).min(1, 'Select at least one bill').max(100, 'Select at most 100 bills at a time'),
+});

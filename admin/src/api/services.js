@@ -25,10 +25,6 @@ const get = (url, params) => unwrap(http.get(url, { params: clean(params) }));
 export const authApi = {
   login: (body) => unwrap(http.post('/auth/login', body)),
   logout: () => unwrap(http.post('/auth/logout')),
-  updateProfile: (body) => unwrap(http.patch('/auth/profile', body)),
-  changePassword: (body) => unwrap(http.patch('/auth/change-password', body)),
-  uploadAvatar: (file, onProgress) => uploadFile('/auth/avatar', file, onProgress),
-  removeAvatar: () => unwrap(http.delete('/auth/avatar')),
 };
 
 export const dashboardApi = {
@@ -49,7 +45,13 @@ export const billApi = {
   create: (body) => unwrap(http.post('/bills', body)),
   update: (id, body) => unwrap(http.put(`/bills/${id}`, body)),
   addPayment: (id, body) => unwrap(http.post(`/bills/${id}/payments`, body)),
-  cancel: (id, body) => unwrap(http.post(`/bills/${id}/cancel`, body)),
+  /** Settles a bill (body: refund choice for money paid) and moves it to the recycle bin. */
+  remove: (id, body) => unwrap(http.delete(`/bills/${id}`, { data: body })),
+  listDeleted: (params) => get('/bills/trash', params),
+  restore: (id) => unwrap(http.post(`/bills/trash/${id}/restore`)),
+  purge: (id) => unwrap(http.delete(`/bills/trash/${id}`)),
+  restoreMany: (ids) => unwrap(http.post('/bills/trash/restore', { ids })),
+  purgeMany: (ids) => unwrap(http.post('/bills/trash/purge', { ids })),
 };
 
 export const customerApi = {
@@ -97,7 +99,7 @@ export const purchaseApi = {
   get: (id) => get(`/purchases/${id}`),
   create: (body) => unwrap(http.post('/purchases', body)),
   update: (id, body) => unwrap(http.put(`/purchases/${id}`, body)),
-  cancel: (id, body) => unwrap(http.post(`/purchases/${id}/cancel`, body)),
+  remove: (id) => unwrap(http.delete(`/purchases/${id}`)),
   addPayment: (id, body) => unwrap(http.post(`/purchases/${id}/payments`, body)),
   voidPayment: (id, paymentId, body) => unwrap(http.post(`/purchases/${id}/payments/${paymentId}/void`, body)),
 };
@@ -115,9 +117,7 @@ export const userApi = {
   create: (body) => unwrap(http.post('/users', body)),
   update: (id, body) => unwrap(http.put(`/users/${id}`, body)),
   resetPassword: (id, body) => unwrap(http.post(`/users/${id}/reset-password`, body)),
+  uploadAvatar: (id, file, onProgress) => uploadFile(`/users/${id}/avatar`, file, onProgress),
+  removeAvatar: (id) => unwrap(http.delete(`/users/${id}/avatar`)),
   remove: (id) => unwrap(http.delete(`/users/${id}`)),
-};
-
-export const auditApi = {
-  list: (params) => get('/audit-logs', params),
 };

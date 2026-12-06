@@ -3,6 +3,8 @@ import { RefreshToken } from '../../models/RefreshToken.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { invalidateAuthCache } from '../../middlewares/auth.js';
 import { audit } from '../../services/audit.js';
+import { removeAvatar, uploadAvatar } from '../auth/auth.service.js';
+import { signAccessToken } from '../../utils/tokens.js';
 
 const LIST_FIELDS = 'username email fullName isActive avatar lastLoginAt lastSeenAt createdAt updatedAt';
 
@@ -71,14 +73,46 @@ export async function updateUser(id, body, ctx) {
   return user.toJSON();
 }
 
+/** Admin sets another user's photo; same storage and atomic swap as the self-service profile photo. */
+export async function setUserAvatar(id, file, ctx) {
+  if (!file) throw ApiError.badRequest('Choose an image to upload');
+  const data = await uploadAvatar(id, file);
+  invalidateAuthCache();
+  await audit(ctx, { action: 'user.avatar', entity: 'User', entityId: id, label: data.user.username, summary: 'Profile photo updated' });
+  return data;
+}
+
+export async function removeUserAvatar(id, ctx) {
+  const data = await removeAvatar(id);
+  invalidateAuthCache();
+  await audit(ctx, { action: 'user.avatar', entity: 'User', entityId: id, label: data.user.username, summary: 'Profile photo removed' });
+  return data;
+}
+
+/**
+ * Sets a new password and signs the user out everywhere. Resetting your own password keeps
+ * the session you are using (others are signed out) and returns a fresh access token for it,
+ * since tokens issued before a password change are rejected.
+ */
 export async function resetUserPassword(id, { password }, ctx) {
   const user = await User.findById(id).select('+password');
   if (!user) throw ApiError.notFound('User not found');
+  const keepSession = String(user._id) === ctx.user?.id ? ctx.sessionId : null;
   user.password = password;
   await user.save();
-  await revokeSessions(user._id);
+  await RefreshToken.updateMany(
+    { user: user._id, revokedAt: null, ...(keepSession ? { family: { $ne: keepSession } } : {}) },
+    { revokedAt: new Date() },
+  );
   invalidateAuthCache();
-  await audit(ctx, { action: 'user.reset_password', entity: 'User', entityId: user._id, label: user.username, summary: 'Password reset; all sessions signed out' });
+  await audit(ctx, {
+    action: 'user.reset_password',
+    entity: 'User',
+    entityId: user._id,
+    label: user.username,
+    summary: keepSession ? 'Own password reset; other sessions signed out' : 'Password reset; all sessions signed out',
+  });
+  return keepSession ? { user: user.toJSON(), accessToken: signAccessToken(user, keepSession) } : null;
 }
 
 export async function deleteUser(id, ctx) {

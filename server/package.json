@@ -15,7 +15,8 @@
     "admin:create": "node src/scripts/admin.js create",
     "admin:reset-password": "node src/scripts/admin.js reset-password",
     "seed": "node src/scripts/seed.js",
-    "seed:reset": "node src/scripts/seed.js --reset"
+    "seed:reset": "node src/scripts/seed.js --reset",
+    "seed:bin": "node src/scripts/seedRecycleBin.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

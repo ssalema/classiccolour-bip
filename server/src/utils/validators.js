@@ -44,15 +44,15 @@ export const toLocalPhone = (value = '') => {
   return digits;
 };
 
-/** Indian mobile number (customers are reached on their mobiles). */
-export const mobileNumber = z.preprocess(
+/** Indian contact number (customers are reached on their contact numbers). */
+export const requiredContact = z.preprocess(
   (v) => toLocalPhone(v ?? ''),
-  z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit mobile number'),
+  z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit contact number'),
 );
 
-export const optionalMobile = z.preprocess(
+export const optionalContact = z.preprocess(
   (v) => toLocalPhone(v ?? ''),
-  z.string().refine((v) => v === '' || /^[6-9]\d{9}$/.test(v), 'Enter a valid 10-digit mobile number'),
+  z.string().refine((v) => v === '' || /^[6-9]\d{9}$/.test(v), 'Enter a valid 10-digit contact number'),
 );
 
 /** Optional 10-digit number, mobile or landline with STD code. */

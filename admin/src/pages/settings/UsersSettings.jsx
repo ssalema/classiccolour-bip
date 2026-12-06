@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { useEffect, useRef, useState } from 'react';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,7 +8,7 @@ import {
   Avatar, Box, Button, Card, Chip, Dialog, DialogContent, DialogTitle, FormControlLabel, IconButton, InputAdornment,
   Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { Eye, EyeOff, KeyRound, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
+import { Circle, CircleCheck, Eye, EyeOff, KeyRound, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
 import { userApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { useAuth } from '../../context/AuthContext';
@@ -20,6 +20,7 @@ import { ActionIconButton, RowActions } from '../../components/common/ActionIcon
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { DialogCloseButton } from '../../components/common/DialogCloseButton';
 import { DialogFooter } from '../../components/common/DialogFooter';
+import { AvatarField, revokeAvatarPreview } from '../../components/common/AvatarField';
 import { EmptyState, ErrorState, TableMessageRow, TableSkeletonRows } from '../../components/common/TableStates';
 
 const email = z
@@ -47,6 +48,33 @@ const loginIdOf = (u) => u?.email || u?.username || '';
 const resetSchema = z
   .object({ password, confirmPassword: z.string().min(1, 'Please confirm the password') })
   .refine((d) => d.password === d.confirmPassword, { path: ['confirmPassword'], message: 'Passwords do not match' });
+
+const PASSWORD_RULES = [
+  { label: 'At least 8 characters', test: (v) => v.length >= 8 },
+  { label: 'Contains a letter', test: (v) => /[A-Za-z]/.test(v) },
+  { label: 'Contains a number', test: (v) => /\d/.test(v) },
+];
+
+/** Live checklist of the password rules; each turns green once the typed value meets it. */
+function PasswordRules({ value = '' }) {
+  return (
+    <Box
+      component="ul"
+      aria-label="Password requirements"
+      sx={{ listStyle: 'none', p: 0, m: 0, display: 'flex', flexWrap: 'wrap', columnGap: 2.5, rowGap: 0.5 }}
+    >
+      {PASSWORD_RULES.map((rule) => {
+        const ok = rule.test(value);
+        return (
+          <Box component="li" key={rule.label} sx={{ display: 'flex', alignItems: 'center', gap: 1, color: ok ? 'success.main' : 'text.secondary', typography: 'body2' }}>
+            {ok ? <CircleCheck size={16} /> : <Circle size={16} />}
+            {rule.label}
+          </Box>
+        );
+      })}
+    </Box>
+  );
+}
 
 function PasswordInput({ label, registration, error, autoComplete = 'new-password' }) {
   const [visible, setVisible] = useState(false);
@@ -80,7 +108,6 @@ function useUserMutation(fn, { onDone, setError } = {}) {
     mutationFn: fn,
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.users });
-      queryClient.invalidateQueries({ queryKey: ['audit'] });
       enqueueSnackbar(res?.message || 'Saved', { variant: 'success' });
       onDone?.(res);
     },
@@ -92,9 +119,21 @@ function useUserMutation(fn, { onDone, setError } = {}) {
 
 function UserFormDialog({ open, user, isSelf, onClose }) {
   const editing = Boolean(user);
+  const { applySession } = useAuth();
+  const { enqueueSnackbar } = useSnackbar();
+  const [pendingAvatar, setPendingAvatar] = useState(null);
+  const [progress, setProgress] = useState(null);
+  const pendingRef = useRef(null);
+  pendingRef.current = pendingAvatar;
   const { register, control, handleSubmit, reset, setError, formState: { errors } } = useForm({
     resolver: zodResolver(editing ? editSchema : createSchema),
   });
+
+  const stageAvatar = (next) =>
+    setPendingAvatar((prev) => {
+      revokeAvatarPreview(prev);
+      return next;
+    });
 
   useEffect(() => {
     if (!open) return;
@@ -103,22 +142,67 @@ function UserFormDialog({ open, user, isSelf, onClose }) {
         ? { email: user.email ?? '', fullName: user.fullName ?? '', isActive: user.isActive }
         : { email: '', fullName: '', password: '', confirmPassword: '' },
     );
+    stageAvatar(null);
   }, [open, user, editing, reset]);
 
+  // Free the preview's object URL if the dialog unmounts with a photo still staged.
+  useEffect(() => () => revokeAvatarPreview(pendingRef.current), []);
+
+  const fullNameValue = useWatch({ control, name: 'fullName' });
+  const photo = user?.avatar?.url;
+
   const mutation = useUserMutation(
-    (values) => {
-      if (editing) return userApi.update(user._id, values);
-      const { confirmPassword: _c, ...body } = values;
-      return userApi.create(body);
+    async (values) => {
+      let res;
+      if (editing) {
+        res = await userApi.update(user._id, values);
+      } else {
+        const { confirmPassword: _c, ...body } = values;
+        res = await userApi.create(body);
+      }
+      const id = editing ? user._id : res.data?._id;
+      if (pendingAvatar && id) {
+        // The account is already saved: a failed photo is reported but does not keep the dialog open,
+        // otherwise submitting again would try to create the same user twice.
+        try {
+          let photoRes;
+          if (pendingAvatar === 'remove') {
+            photoRes = await userApi.removeAvatar(id);
+          } else {
+            setProgress(0);
+            photoRes = await userApi.uploadAvatar(id, pendingAvatar.file, setProgress);
+          }
+          if (isSelf) applySession({ user: photoRes.data?.user });
+        } catch (error) {
+          enqueueSnackbar(getErrorMessage(error, 'Could not save the profile photo'), { variant: 'warning' });
+        } finally {
+          setProgress(null);
+        }
+      }
+      if (isSelf && res.data && !pendingAvatar) applySession({ user: res.data });
+      return res;
     },
     { onDone: onClose, setError },
   );
+  const avatarBusy = mutation.isPending && Boolean(pendingAvatar);
 
   return (
     <Dialog open={open} onClose={mutation.isPending ? undefined : onClose} maxWidth="sm" fullWidth component="form" noValidate onSubmit={handleSubmit((v) => mutation.mutate(v))}>
       <DialogTitle sx={{ pr: 7 }}>{editing ? `Edit ${user.fullName || loginIdOf(user)}` : 'Add user'}</DialogTitle>
       <DialogCloseButton onClose={onClose} disabled={mutation.isPending} />
       <DialogContent sx={{ display: 'grid', gap: 2, pt: '8px !important', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+        <AvatarField
+          photo={photo}
+          username={fullNameValue || user?.displayName || user?.username}
+          pending={pendingAvatar}
+          busy={avatarBusy}
+          progress={pendingAvatar === 'remove' ? null : progress}
+          onPick={(file) => stageAvatar({ file, preview: URL.createObjectURL(file) })}
+          // No saved photo: removing a picked one just un-stages it.
+          onRemove={() => stageAvatar(pendingAvatar && pendingAvatar !== 'remove' && !photo ? null : 'remove')}
+          size={80}
+          sx={{ gridColumn: '1 / -1', mb: 1 }}
+        />
         <TextField label="User name" autoComplete="off" required error={Boolean(errors.fullName)} helperText={errors.fullName?.message ?? 'Shown on bills'} {...register('fullName')} />
         <TextField
           label="Email"
@@ -151,7 +235,7 @@ function UserFormDialog({ open, user, isSelf, onClose }) {
             <PasswordInput label="Password" registration={register('password')} error={errors.password} />
             <PasswordInput label="Confirm password" registration={register('confirmPassword')} error={errors.confirmPassword} />
             <Typography variant="caption" color="text.secondary" sx={{ gridColumn: '1 / -1' }}>
-              At least 8 characters with a letter and a number. Share it privately; the user can change it from Profile.
+              At least 8 characters with a letter and a number. Share it privately; it can be changed later with Reset password.
             </Typography>
           </>
         )}
@@ -161,26 +245,40 @@ function UserFormDialog({ open, user, isSelf, onClose }) {
   );
 }
 
-function ResetPasswordDialog({ user, onClose }) {
-  const { register, handleSubmit, reset, setError, formState: { errors } } = useForm({
+function ResetPasswordDialog({ user, isSelf, onClose }) {
+  const { applySession } = useAuth();
+  const { register, control, handleSubmit, reset, setError, formState: { errors } } = useForm({
     resolver: zodResolver(resetSchema),
     defaultValues: { password: '', confirmPassword: '' },
   });
+  const newPassword = useWatch({ control, name: 'password' }) ?? '';
   useEffect(() => {
     if (user) reset({ password: '', confirmPassword: '' });
   }, [user, reset]);
-  const mutation = useUserMutation((values) => userApi.resetPassword(user._id, values), { onDone: onClose, setError });
+  const mutation = useUserMutation((values) => userApi.resetPassword(user._id, values), {
+    // Own password: the server keeps this session and sends a fresh access token for it.
+    onDone: (res) => {
+      if (res?.data?.accessToken) applySession(res.data);
+      onClose();
+    },
+    setError,
+  });
 
   return (
     <Dialog open={Boolean(user)} onClose={mutation.isPending ? undefined : onClose} maxWidth="xs" fullWidth component="form" noValidate onSubmit={handleSubmit((v) => mutation.mutate(v))}>
-      <DialogTitle sx={{ pr: 7 }}>Reset password</DialogTitle>
+      <DialogTitle sx={{ pr: 7 }}>{isSelf ? 'Change your password' : 'Reset password'}</DialogTitle>
       <DialogCloseButton onClose={onClose} disabled={mutation.isPending} />
       <DialogContent sx={{ display: 'grid', gap: 2, pt: '8px !important' }}>
         <Typography variant="body2" color="text.secondary">
-          Sets a new password for <b>{loginIdOf(user)}</b> and signs them out on every device.
+          {isSelf ? (
+            <>Sets a new password for your account. You stay signed in here; other devices are signed out.</>
+          ) : (
+            <>Sets a new password for <b>{loginIdOf(user)}</b> and signs them out on every device.</>
+          )}
         </Typography>
         <PasswordInput label="New password" registration={register('password')} error={errors.password} />
         <PasswordInput label="Confirm password" registration={register('confirmPassword')} error={errors.confirmPassword} />
+        <PasswordRules value={newPassword} />
       </DialogContent>
       <DialogFooter submit confirmLabel="Reset password" loading={mutation.isPending} />
     </Dialog>
@@ -312,7 +410,11 @@ export function UsersSettings() {
         isSelf={Boolean(form?.user && (form.user._id === me?._id || form.user.username === me?.username))}
         onClose={() => setForm(null)}
       />
-      <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />
+      <ResetPasswordDialog
+        user={resetting}
+        isSelf={Boolean(resetting && (resetting._id === me?._id || resetting.username === me?.username))}
+        onClose={() => setResetting(null)}
+      />
       <ConfirmDialog
         open={Boolean(deleting)}
         title={`Delete ${deleting?.fullName || loginIdOf(deleting)}?`}

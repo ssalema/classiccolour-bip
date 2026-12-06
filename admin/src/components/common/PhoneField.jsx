@@ -1,14 +1,14 @@
 import { InputAdornment, TextField } from '@mui/material';
 import { z } from 'zod';
-import { toLocalMobile } from '../../utils/format';
+import { toLocalContact } from '../../utils/format';
 
-export const MOBILE_PATTERN = /^[6-9]\d{9}$/;
+export const CONTACT_PATTERN = /^[6-9]\d{9}$/;
 
-/** Optional Indian mobile number (clients are reached on their mobiles). */
-export const mobileNumberSchema = z
+/** Optional Indian contact number (clients are reached on their contact numbers). */
+export const contactNumberSchema = z
   .string()
   .trim()
-  .refine((v) => v === '' || MOBILE_PATTERN.test(v), 'Enter a valid 10-digit mobile number');
+  .refine((v) => v === '' || CONTACT_PATTERN.test(v), 'Enter a valid 10-digit contact number');
 
 /** Optional 10-digit number that may also be a landline with STD code (business contact). */
 export const phoneNumberSchema = z
@@ -31,7 +31,7 @@ export function PhoneField({ label = 'Contact number', registration, error, help
       error={Boolean(error)}
       helperText={error?.message ?? helperText}
       onChange={(e) => {
-        e.target.value = toLocalMobile(e.target.value).slice(0, 10);
+        e.target.value = toLocalContact(e.target.value).slice(0, 10);
         onChange(e);
       }}
       slotProps={{

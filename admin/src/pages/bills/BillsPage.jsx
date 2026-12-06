@@ -1,11 +1,11 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   Box, Button, Card, CardActionArea, IconButton, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, TextField, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
-import { CircleDollarSign, Clock, Plus, ReceiptText, RotateCcw, Wallet } from 'lucide-react';
+import { CircleDollarSign, Clock, Plus, ReceiptText, RotateCcw, Trash2, Wallet } from 'lucide-react';
 import { billApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { resolveDateRange, describePeriod } from '../../utils/dateRange';
@@ -24,13 +24,15 @@ import { ClickableRow } from '../../components/common/ClickableRow';
 import { EmptyState, ErrorState, TableMessageRow, TableSkeletonRows } from '../../components/common/TableStates';
 import { PaymentStatusChip } from '../../components/common/StatusChip';
 import { useListParams } from '../../hooks/useListParams';
+import { useBillActions } from '../../hooks/useBillActions';
+import { BillRowActions } from '../../components/bill/BillRowActions';
+import { DeleteBillDialog } from './DeleteBillDialog';
 
-const COLUMNS = 7;
+const COLUMNS = 8;
 
-function MobileBillCard({ bill, onOpen }) {
-  const cancelled = bill.status === 'cancelled';
+function MobileBillCard({ bill, onOpen, actions }) {
   return (
-    <Card sx={{ borderRadius: radius.lg, opacity: cancelled ? 0.7 : 1 }}>
+    <Card sx={{ borderRadius: radius.lg }}>
       <CardActionArea onClick={onOpen} sx={{ p: 2 }}>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
           <Box sx={{ minWidth: 0 }}>
@@ -40,15 +42,17 @@ function MobileBillCard({ bill, onOpen }) {
               {formatDate(bill.date)} · {formatPhone(bill.customerPhone)}
             </Typography>
           </Box>
-          <PaymentStatusChip status={bill.paymentStatus} cancelled={cancelled} />
+          <PaymentStatusChip status={bill.paymentStatus} />
         </Box>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 1.5 }}>
           <Typography variant="body2" color="text.secondary">Total <b style={{ color: 'inherit' }}>{formatCurrency(bill.total)}</b></Typography>
-          {!cancelled && bill.balanceDue > 0 && (
+          {bill.balanceDue > 0 && (
             <Typography variant="body2" color="error.main" sx={{ fontWeight: 600 }}>Due {formatCurrency(bill.balanceDue)}</Typography>
           )}
         </Box>
       </CardActionArea>
+      {/* Outside the action area: buttons can't nest inside its button. */}
+      <Box sx={{ px: 2, pb: 1.5 }}>{actions}</Box>
     </Card>
   );
 }
@@ -59,6 +63,8 @@ export default function BillsPage() {
   const { can } = usePermission();
   const theme = useTheme();
   const isPhone = useMediaQuery(theme.breakpoints.down('sm'));
+  const actions = useBillActions();
+  const [toDelete, setToDelete] = useState(null);
 
   const range = useMemo(
     () => resolveDateRange(params),
@@ -100,6 +106,25 @@ export default function BillsPage() {
       New bill
     </Button>
   );
+  const headerActions = (
+    <>
+      {newBill}
+      {can(P.BILLS_DELETE) && (
+        // Same square outlined icon button as "More actions" on the customer page.
+        <Tooltip title="Recycle bin">
+          <IconButton
+            component={RouterLink}
+            to={ROUTES.BILL_RECYCLE_BIN}
+            aria-label="Open recycle bin"
+            sx={{ border: 1, borderColor: 'divider', flex: '0 0 auto !important', minWidth: '40px !important' }}
+          >
+            <Trash2 size={18} />
+          </IconButton>
+        </Tooltip>
+      )}
+    </>
+  );
+  const rowActions = (bill) => <BillRowActions bill={bill} actions={actions} onDelete={setToDelete} />;
 
   let message = null;
   if (error) message = <ErrorState message={getErrorMessage(error)} onRetry={refetch} />;
@@ -118,7 +143,7 @@ export default function BillsPage() {
 
   return (
     <>
-      <PageHeader title="Bills" subtitle="Every sale, its payments and what is still due." actions={newBill} />
+      <PageHeader title="Bills" subtitle="Every sale, its payments and what is still due." actions={headerActions} />
 
       <StatGrid>
         <StatCard label="Total billed" value={formatCurrency(summary?.totalAmount)} helper={periodLabel} icon={Wallet} loading={isLoading} />
@@ -138,7 +163,7 @@ export default function BillsPage() {
         {isFetching && !isLoading && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2 }} />}
         <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} sx={{ p: cardPadding, alignItems: { lg: 'center' }, justifyContent: 'space-between' }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ flex: { lg: 1 }, width: '100%', maxWidth: { sm: 640 } }}>
-            <SearchField value={params.search} onSearch={params.setSearch} placeholder="Bill no., customer or mobile" sx={{ flex: 1, minWidth: 0, maxWidth: 'none' }} />
+            <SearchField value={params.search} onSearch={params.setSearch} placeholder="Bill no., customer or contact" sx={{ flex: 1, minWidth: 0, maxWidth: 'none' }} />
             <TextField
               select
               value={status}
@@ -166,7 +191,7 @@ export default function BillsPage() {
           <Box sx={{ px: 2, pb: 2, display: 'grid', gap: 1.5 }}>
             {isLoading && Array.from({ length: 4 }, (_, i) => <Card key={i} sx={{ height: 96, bgcolor: 'surface.subtle' }} />)}
             {message}
-            {rows.map((bill) => <MobileBillCard key={bill._id} bill={bill} onOpen={() => open(bill)} />)}
+            {rows.map((bill) => <MobileBillCard key={bill._id} bill={bill} onOpen={() => open(bill)} actions={rowActions(bill)} />)}
           </Box>
         ) : (
           <TableContainer>
@@ -180,15 +205,15 @@ export default function BillsPage() {
                   <TableCell align="right">Paid</TableCell>
                   <TableCell align="right">Due</TableCell>
                   <TableCell align="center">Status</TableCell>
+                  <TableCell align="right">Actions</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {isLoading && <TableSkeletonRows columns={COLUMNS} rows={params.limit > 10 ? 10 : params.limit} />}
                 {message && <TableMessageRow columns={COLUMNS}>{message}</TableMessageRow>}
                 {rows.map((bill) => {
-                  const cancelled = bill.status === 'cancelled';
                   return (
-                    <ClickableRow key={bill._id} onOpen={() => open(bill)} label={`Open bill ${bill.billNo}`} sx={cancelled ? { opacity: 0.65 } : undefined}>
+                    <ClickableRow key={bill._id} onOpen={() => open(bill)} label={`Open bill ${bill.billNo}`}>
                       <TableCell sx={{ fontWeight: 600, color: 'primary.main', whiteSpace: 'nowrap' }}>{bill.billNo}</TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(bill.date)}</TableCell>
                       <TableCell>
@@ -197,10 +222,11 @@ export default function BillsPage() {
                       </TableCell>
                       <TableCell align="right" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(bill.total)}</TableCell>
                       <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(bill.paidAmount + (bill.advanceApplied ?? 0))}</TableCell>
-                      <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', color: !cancelled && bill.balanceDue > 0 ? 'error.main' : 'text.secondary', fontWeight: 600 }}>
-                        {cancelled ? '—' : formatCurrency(bill.balanceDue)}
+                      <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', color: bill.balanceDue > 0 ? 'error.main' : 'text.secondary', fontWeight: 600 }}>
+                        {formatCurrency(bill.balanceDue)}
                       </TableCell>
-                      <TableCell align="center"><PaymentStatusChip status={bill.paymentStatus} cancelled={cancelled} /></TableCell>
+                      <TableCell align="center"><PaymentStatusChip status={bill.paymentStatus} /></TableCell>
+                      <TableCell align="right">{rowActions(bill)}</TableCell>
                     </ClickableRow>
                   );
                 })}
@@ -213,6 +239,8 @@ export default function BillsPage() {
           <PaginationBar page={params.page} limit={params.limit} total={meta.total} onPageChange={params.setPage} onLimitChange={params.setLimit} disabled={isFetching} />
         )}
       </Card>
+
+      <DeleteBillDialog bill={toDelete} onClose={() => setToDelete(null)} />
     </>
   );
 }
