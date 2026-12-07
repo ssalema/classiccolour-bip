@@ -171,7 +171,13 @@ export const theme = createTheme({
     MuiSelect: { defaultProps: { size: 'small' } },
     MuiTableCell: {
       styleOverrides: {
-        root: ({ theme: t }) => ({ borderBottom: `1px solid ${t.palette.divider}`, paddingBlock: 12 }),
+        root: ({ theme: t }) => ({
+          borderBottom: `1px solid ${t.palette.divider}`,
+          paddingBlock: 12,
+          // Phones keep the full table (it scrolls sideways); tighter cells fit more columns on screen.
+          [t.breakpoints.down('sm')]: { paddingInline: 12, paddingBlock: 10, fontSize: '0.8125rem' },
+        }),
+        sizeSmall: ({ theme: t }) => ({ [t.breakpoints.down('sm')]: { paddingBlock: 8 } }),
         head: ({ theme: t }) => ({
           ...t.typography.overline,
           textTransform: 'uppercase',

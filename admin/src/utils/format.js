@@ -29,6 +29,8 @@ export const formatDate = (value) => (value ? appTime(value).format('DD MMM YYYY
 
 export const formatDateTime = (value) => (value ? appTime(value).format('DD MMM YYYY, hh:mm A') : EMPTY_VALUE);
 
+export const formatTime = (value) => (value ? appTime(value).format('hh:mm A') : EMPTY_VALUE);
+
 export const formatChallanDate = (value) => (value ? appTime(value).format('DD/MM/YYYY') : '');
 
 /** Past time in words, e.g. "Just now", "5 minutes ago", "Yesterday", "3 days ago", or a date after a month. */

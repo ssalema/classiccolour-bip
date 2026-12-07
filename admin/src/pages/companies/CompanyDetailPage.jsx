@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Avatar, Box, Button, Card, Chip, Divider, Link, Skeleton, Tab, Tabs, Typography } from '@mui/material';
+import { Avatar, Box, Button, Card, Chip, Divider, Link, Skeleton, Tab, Tabs } from '@mui/material';
 import { ArrowLeft, Banknote, CircleDollarSign, HandCoins, Pencil, Plus, ShoppingCart, Trash2, Wallet } from 'lucide-react';
 import { companyApi, purchaseApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
@@ -20,7 +20,7 @@ import { EMPTY_VALUE, formatCurrency, formatDate, formatNumber, initials } from 
 import { getErrorMessage } from '../../utils/errors';
 import { CompanyFormDialog } from './CompanyFormDialog';
 import { DataTable, Field, Money, useQueryParam } from '../customers/ui';
-import { PurchaseMobileRow, purchaseColumns } from '../purchases/purchaseColumns';
+import { purchaseColumns } from '../purchases/purchaseColumns';
 
 function usePaged() {
   const [page, setPage] = useState(1);
@@ -50,7 +50,6 @@ function PurchasesTab({ companyId }) {
       rowLabel={(p) => `Open purchase ${p.purchaseNo}`}
       minWidth={820}
       empty={<EmptyState icon={ShoppingCart} title="No purchases yet" description="Purchases from this company will appear here." />}
-      mobile={(p) => <PurchaseMobileRow p={p} withCompany={false} />}
       footer={data?.meta?.total > 10 && <PaginationBar {...paged} total={data.meta.total} onPageChange={paged.setPage} onLimitChange={paged.setLimit} />}
     />
   );
@@ -101,20 +100,6 @@ function PaymentsTab({ companyId }) {
       onRetry={refetch}
       minWidth={820}
       empty={<EmptyState icon={Wallet} title="No payments yet" description="Payments made to this supplier will appear here." />}
-      mobile={(r) => (
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{r.purchaseNo}</Typography>
-            <Typography variant="caption" color="text.secondary" component="div">
-              {formatDate(r.date)} · {PAYMENT_MODE_LABELS[r.mode] ?? r.mode}{r.reference ? ` · ${r.reference}` : ''}
-            </Typography>
-          </Box>
-          <Box sx={{ textAlign: 'right' }}>
-            <Money value={r.amount} strong sx={voided(r) ? { textDecoration: 'line-through', color: 'text.disabled' } : undefined} />
-            {voided(r) && <Box><Chip size="small" label="Void" variant="outlined" /></Box>}
-          </Box>
-        </Box>
-      )}
       footer={data?.meta?.total > 10 && <PaginationBar {...paged} total={data.meta.total} onPageChange={paged.setPage} onLimitChange={paged.setLimit} />}
     />
   );

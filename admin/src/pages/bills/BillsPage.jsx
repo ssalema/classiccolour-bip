@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
-  Box, Button, Card, CardActionArea, IconButton, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell, TableContainer,
-  TableHead, TableRow, TextField, Tooltip, Typography, useMediaQuery, useTheme,
+  Button, Card, IconButton, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell, TableContainer,
+  TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { CircleDollarSign, Clock, Plus, ReceiptText, RotateCcw, Trash2, Wallet } from 'lucide-react';
 import { billApi } from '../../api/services';
@@ -14,7 +14,7 @@ import { getErrorMessage } from '../../utils/errors';
 import { BILL_STATUS_FILTERS, ROUTES } from '../../config/constants';
 import { P } from '../../config/permissions';
 import { usePermission } from '../../hooks/usePermission';
-import { cardPadding, radius } from '../../theme/theme';
+import { cardPadding } from '../../theme/theme';
 import { PageHeader } from '../../components/common/PageHeader';
 import { DateFilterBar } from '../../components/common/DateFilterBar';
 import { StatCard, StatGrid } from '../../components/common/StatCard';
@@ -30,39 +30,10 @@ import { DeleteBillDialog } from './DeleteBillDialog';
 
 const COLUMNS = 8;
 
-function MobileBillCard({ bill, onOpen, actions }) {
-  return (
-    <Card sx={{ borderRadius: radius.lg }}>
-      <CardActionArea onClick={onOpen} sx={{ p: 2 }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="subtitle2" color="primary">{bill.billNo}</Typography>
-            <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{bill.customerName}</Typography>
-            <Typography variant="caption" color="text.secondary">
-              {formatDate(bill.date)} · {formatPhone(bill.customerPhone)}
-            </Typography>
-          </Box>
-          <PaymentStatusChip status={bill.paymentStatus} />
-        </Box>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 1.5 }}>
-          <Typography variant="body2" color="text.secondary">Total <b style={{ color: 'inherit' }}>{formatCurrency(bill.total)}</b></Typography>
-          {bill.balanceDue > 0 && (
-            <Typography variant="body2" color="error.main" sx={{ fontWeight: 600 }}>Due {formatCurrency(bill.balanceDue)}</Typography>
-          )}
-        </Box>
-      </CardActionArea>
-      {/* Outside the action area: buttons can't nest inside its button. */}
-      <Box sx={{ px: 2, pb: 1.5 }}>{actions}</Box>
-    </Card>
-  );
-}
-
 export default function BillsPage() {
   const params = useListParams({ withPeriod: true });
   const navigate = useNavigate();
   const { can } = usePermission();
-  const theme = useTheme();
-  const isPhone = useMediaQuery(theme.breakpoints.down('sm'));
   const actions = useBillActions();
   const [toDelete, setToDelete] = useState(null);
 
@@ -187,15 +158,9 @@ export default function BillsPage() {
           </DateFilterBar>
         </Stack>
 
-        {isPhone ? (
-          <Box sx={{ px: 2, pb: 2, display: 'grid', gap: 1.5 }}>
-            {isLoading && Array.from({ length: 4 }, (_, i) => <Card key={i} sx={{ height: 96, bgcolor: 'surface.subtle' }} />)}
-            {message}
-            {rows.map((bill) => <MobileBillCard key={bill._id} bill={bill} onOpen={() => open(bill)} actions={rowActions(bill)} />)}
-          </Box>
-        ) : (
-          <TableContainer>
-            <Table aria-label="Bills">
+        {/* Phones get the same table; it scrolls sideways so every column stays in its row. */}
+        <TableContainer sx={{ borderTop: 1, borderColor: 'divider' }}>
+            <Table aria-label="Bills" sx={{ minWidth: 860 }}>
               <TableHead>
                 <TableRow>
                   <TableCell>Bill No</TableCell>
@@ -216,9 +181,9 @@ export default function BillsPage() {
                     <ClickableRow key={bill._id} onOpen={() => open(bill)} label={`Open bill ${bill.billNo}`}>
                       <TableCell sx={{ fontWeight: 600, color: 'primary.main', whiteSpace: 'nowrap' }}>{bill.billNo}</TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(bill.date)}</TableCell>
-                      <TableCell>
+                      <TableCell sx={{ minWidth: 160 }}>
                         <Typography variant="body2" sx={{ fontWeight: 600 }}>{bill.customerName}</Typography>
-                        <Typography variant="caption" color="text.secondary">{formatPhone(bill.customerPhone)}</Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>{formatPhone(bill.customerPhone)}</Typography>
                       </TableCell>
                       <TableCell align="right" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(bill.total)}</TableCell>
                       <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(bill.paidAmount + (bill.advanceApplied ?? 0))}</TableCell>
@@ -232,8 +197,7 @@ export default function BillsPage() {
                 })}
               </TableBody>
             </Table>
-          </TableContainer>
-        )}
+        </TableContainer>
 
         {meta && meta.total > 0 && (
           <PaginationBar page={params.page} limit={params.limit} total={meta.total} onPageChange={params.setPage} onLimitChange={params.setLimit} disabled={isFetching} />

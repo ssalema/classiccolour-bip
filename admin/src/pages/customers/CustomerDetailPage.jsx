@@ -69,21 +69,6 @@ function BillsTab({ customerId }) {
       rowLabel={(b) => `Open bill ${b.billNo}`}
       minWidth={820}
       empty={<EmptyState icon={ReceiptText} title="No bills yet" description="Bills for this customer will appear here." />}
-      mobile={(b) => (
-        <>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
-          <Box>
-            <Typography variant="body2" sx={{ fontWeight: 600, color: 'primary.main' }}>{b.billNo}</Typography>
-            <Typography variant="caption" color="text.secondary">{formatDate(b.date)} · Due <Money value={b.balanceDue} tone="due" /></Typography>
-          </Box>
-          <Box sx={{ textAlign: 'right' }}>
-            <Money value={b.total} strong />
-            <Box sx={{ mt: 0.5 }}><PaymentStatusChip status={b.paymentStatus} /></Box>
-          </Box>
-        </Box>
-        <Box sx={{ mt: 1 }}>{rowActions(b)}</Box>
-        </>
-      )}
       footer={data?.meta?.total > PAGE_SIZE && (
         <PaginationBar page={page} limit={limit} total={data.meta.total} onPageChange={setPage} onLimitChange={(l) => { setLimit(l); setPage(1); }} />
       )}
@@ -115,7 +100,7 @@ function LedgerTab({ customerId }) {
     { key: 'bill', label: 'Bill', render: billLink },
     { key: 'mode', label: 'Mode', render: (r) => PAYMENT_MODE_LABELS[r.mode] ?? r.mode },
     { key: 'amount', label: 'Amount', align: 'right', render: (r) => <Money value={r.amount} tone="signed" /> },
-    { key: 'note', label: 'Note', render: (r) => r.note || EMPTY_VALUE, sx: { color: 'text.secondary', maxWidth: 260 } },
+    { key: 'note', label: 'Note', render: (r) => r.note || EMPTY_VALUE, sx: { color: 'text.secondary', minWidth: 160, maxWidth: 260 } },
     { key: 'by', label: 'By', render: (r) => r.createdByName || EMPTY_VALUE, sx: { color: 'text.secondary', whiteSpace: 'nowrap' } },
   ];
   return (
@@ -129,18 +114,6 @@ function LedgerTab({ customerId }) {
       onRetry={refetch}
       minWidth={860}
       empty={<EmptyState icon={Wallet} title="No payments yet" description="Payments, advances and refunds will appear here." />}
-      mobile={(r) => (
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{LEDGER_KIND_LABELS[r.kind] ?? r.kind}</Typography>
-            <Typography variant="caption" color="text.secondary" component="div">
-              {formatDate(r.date)} · {PAYMENT_MODE_LABELS[r.mode] ?? r.mode}{r.billNo ? ` · ${r.billNo}` : ''}
-            </Typography>
-            {r.note && <Typography variant="caption" color="text.secondary" component="div">{r.note}</Typography>}
-          </Box>
-          <Money value={r.amount} tone="signed" />
-        </Box>
-      )}
       footer={data?.meta?.total > PAGE_SIZE && (
         <PaginationBar page={page} limit={limit} total={data.meta.total} onPageChange={setPage} onLimitChange={(l) => { setLimit(l); setPage(1); }} />
       )}

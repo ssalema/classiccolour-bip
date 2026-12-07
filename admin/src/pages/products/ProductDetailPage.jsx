@@ -21,7 +21,7 @@ import { usePermission } from '../../hooks/usePermission';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { P } from '../../config/permissions';
 import { MOVEMENT_LABELS, ROUTES } from '../../config/constants';
-import { EMPTY_VALUE, formatCurrency, formatDate, formatDateTime } from '../../utils/format';
+import { EMPTY_VALUE, formatCurrency, formatDate, formatTime } from '../../utils/format';
 import { getErrorMessage } from '../../utils/errors';
 import { cardPadding } from '../../theme/theme';
 import { ProductFormDialog } from './ProductFormDialog';
@@ -42,6 +42,16 @@ const refLink = (ref) => {
   const to = ref.kind === 'Bill' ? ROUTES.billDetail(ref.id) : ref.kind === 'Purchase' ? ROUTES.purchaseDetail(ref.id) : null;
   return to ? <Link component={RouterLink} to={to} underline="hover" sx={{ fontWeight: 600 }}>{ref.no}</Link> : ref.no;
 };
+
+/** Date over time, so the column stays narrow on phones. */
+function DateTimeCell({ value }) {
+  return (
+    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+      <Typography variant="body2">{formatDate(value)}</Typography>
+      <Typography variant="caption" color="text.secondary">{formatTime(value)}</Typography>
+    </TableCell>
+  );
+}
 
 function MovementsTable({ productId, unit }) {
   const [page, setPage] = useState(1);
@@ -79,7 +89,7 @@ function MovementsTable({ productId, unit }) {
             )}
             {rows.map((m) => (
               <TableRow key={m._id}>
-                <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDateTime(m.createdAt)}</TableCell>
+                <DateTimeCell value={m.createdAt} />
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{MOVEMENT_LABELS[m.type] ?? m.type}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{refLink(m.ref)}</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 600, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', color: m.qty >= 0 ? 'success.main' : 'error.main' }}>
@@ -135,15 +145,18 @@ function PriceHistoryTable({ productId }) {
               const up = h.to > h.from;
               return (
                 <TableRow key={h._id}>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDateTime(h.createdAt)}</TableCell>
-                  <TableCell>
+                  <DateTimeCell value={h.createdAt} />
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
                     <Chip size="small" variant="outlined" color={h.field === 'sellingPrice' ? 'secondary' : 'primary'} label={h.field === 'sellingPrice' ? 'Selling price' : 'Purchase price'} />
                   </TableCell>
-                  <TableCell align="right" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(h.from)}</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: h.to === h.from ? 'text.primary' : up ? 'error.main' : 'success.main' }}>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap', color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(h.from)}</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: h.to === h.from ? 'text.primary' : up ? 'error.main' : 'success.main' }}>
                     {formatCurrency(h.to)}
                   </TableCell>
-                  <TableCell>{h.ref?.no ? <>{PRICE_SOURCE[h.source] ?? h.source} · {refLink(h.ref)}</> : (PRICE_SOURCE[h.source] ?? h.source)}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    <Typography variant="body2">{PRICE_SOURCE[h.source] ?? h.source}</Typography>
+                    {h.ref?.no && <Typography variant="caption" component="div">{refLink(h.ref)}</Typography>}
+                  </TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{h.byName || 'NA'}</TableCell>
                 </TableRow>
               );

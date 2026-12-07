@@ -15,7 +15,7 @@ import { P } from '../../config/permissions';
 import { formatCurrency, formatDate, formatNumber, initials } from '../../utils/format';
 import { ROUTES } from '../../config/constants';
 import { CompanyFormDialog } from './CompanyFormDialog';
-import { DataTable, Field, ListToolbar, Money, useClampPage, useListState, useQueryParam } from '../customers/ui';
+import { DataTable, ListToolbar, Money, useClampPage, useListState, useQueryParam } from '../customers/ui';
 
 const FILTERS = [
   { value: 'all', label: 'All companies' },
@@ -140,18 +140,6 @@ export default function CompaniesPage() {
             }
           />
         }
-        mobile={(c) => (
-          <>
-            <Box sx={{ mb: 1 }}>
-              <NameCell c={c} />
-            </Box>
-            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
-              <Field label="Purchased"><Money value={c.stats?.totalPurchased} /></Field>
-              <Field label="Paid"><Money value={c.stats?.totalPaid} /></Field>
-              <Field label="Due"><Money value={c.stats?.outstanding} tone="due" /></Field>
-            </Box>
-          </>
-        )}
         footer={<PaginationBar page={list.page} limit={list.limit} total={meta?.total ?? 0} onPageChange={list.setPage} onLimitChange={list.setLimit} disabled={isLoading} />}
       />
 

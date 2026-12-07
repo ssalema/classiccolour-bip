@@ -33,10 +33,10 @@ const describe = (rows, verb) => {
   return `${rows.length} bills worth ${formatCurrency(total)} in total ${verb}`;
 };
 
-function TimeLeft({ bill, align }) {
+function TimeLeft({ bill }) {
   const remaining = formatTimeRemaining(bill.expiresAt);
   return (
-    <Box sx={{ textAlign: align }}>
+    <Box>
       <Typography variant="body2" sx={{ fontWeight: 600, color: remaining.urgent ? 'error.main' : 'text.secondary', whiteSpace: 'nowrap' }}>
         {remaining.label}
       </Typography>
@@ -161,9 +161,10 @@ export default function BillRecycleBinPage() {
       render: (b) => (
         <>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>{b.customerName}</Typography>
-          <Typography variant="caption" color="text.secondary">{formatPhone(b.customerPhone)}</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>{formatPhone(b.customerPhone)}</Typography>
         </>
       ),
+      sx: { minWidth: 160 },
     },
     { key: 'total', label: 'Total', align: 'right', render: (b) => <Money value={b.total} strong /> },
     { key: 'timeLeft', label: 'Time left', render: (b) => <TimeLeft bill={b} /> },
@@ -226,11 +227,6 @@ export default function BillRecycleBinPage() {
           <>
             <ListToolbar>
               <SearchField value={params.search} onSearch={params.setSearch} placeholder="Bill no., customer or contact" sx={{ maxWidth: { md: 380 } }} />
-              {rows.length > 0 && (
-                <Button variant="text" size="small" onClick={toggleAll} disabled={busy} sx={{ display: { sm: 'none' }, alignSelf: 'flex-start' }}>
-                  {allSelected ? 'Clear selection' : 'Select all'}
-                </Button>
-              )}
             </ListToolbar>
             {selectionBar}
           </>
@@ -248,25 +244,6 @@ export default function BillRecycleBinPage() {
               </Button>
             )}
           />
-        )}
-        mobile={(b) => (
-          <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
-            <Box sx={{ ml: -1, mt: -0.75 }}>{rowCheckbox(b)}</Box>
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1.5 }}>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="body2" sx={{ fontWeight: 600, color: 'primary.main' }}>{b.billNo}</Typography>
-                  <Typography variant="body2" noWrap>{b.customerName}</Typography>
-                  <Typography variant="caption" color="text.secondary" component="div" noWrap>{formatDate(b.date)} · {formatPhone(b.customerPhone)}</Typography>
-                </Box>
-                <Box sx={{ flexShrink: 0 }}>
-                  <Box sx={{ textAlign: 'right' }}><Money value={b.total} strong /></Box>
-                  <TimeLeft bill={b} align="right" />
-                </Box>
-              </Box>
-              <Box sx={{ mt: 1 }}>{rowActions(b)}</Box>
-            </Box>
-          </Box>
         )}
         footer={meta && meta.total > 0 && (
           <PaginationBar page={params.page} limit={params.limit} total={meta.total} onPageChange={params.setPage} onLimitChange={params.setLimit} disabled={isFetching} />

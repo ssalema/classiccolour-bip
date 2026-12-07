@@ -137,38 +137,9 @@ export default function ProductsPage() {
           <ErrorState message={getErrorMessage(error)} onRetry={refetch} />
         ) : (
           <>
-            {/* Phones: one card per product. */}
-            <Box sx={{ display: { xs: 'block', md: 'none' }, borderTop: 1, borderColor: 'divider' }}>
-              {isLoading && <Box sx={{ p: 2 }}><Typography color="text.secondary">Loading products…</Typography></Box>}
-              {!isLoading && !rows.length && <EmptyList isFiltered={isFiltered} canAdd={can(P.PRODUCTS_MANAGE)} onAdd={() => setFormOpen(true)} onReset={clearFilters} />}
-              {rows.map((p) => (
-                <Box
-                  key={p._id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => navigate(ROUTES.productDetail(p._id))}
-                  onKeyDown={(e) => e.key === 'Enter' && navigate(ROUTES.productDetail(p._id))}
-                  sx={{ display: 'flex', gap: 1.5, alignItems: 'center', px: 2, py: 1.5, borderBottom: 1, borderColor: 'divider', cursor: 'pointer', '&:active': { bgcolor: 'action.hover' } }}
-                >
-                  <ProductThumb product={p} size={44} />
-                  <Box sx={{ minWidth: 0, flex: 1 }}>
-                    <Typography variant="subtitle2" noWrap>{p.name}</Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      Sell {formatCurrency(p.sellingPrice)} · Cost {formatCurrency(p.purchasePrice)}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ textAlign: 'right' }}>
-                    <Typography variant="subtitle2" sx={{ color: stockColor(p.stockLevel), fontVariantNumeric: 'tabular-nums' }}>
-                      {formatQty(p.stock)} {p.unit}
-                    </Typography>
-                    {!p.isActive ? <Chip size="small" label="Inactive" variant="outlined" /> : p.stockLevel !== 'ok' && <StockChip level={p.stockLevel} />}
-                  </Box>
-                </Box>
-              ))}
-            </Box>
-
-            <TableContainer sx={{ display: { xs: 'none', md: 'block' } }}>
-              <Table aria-label="Products">
+            {/* Phones get the same table; it scrolls sideways so every column stays in its row. */}
+            <TableContainer>
+              <Table aria-label="Products" sx={{ minWidth: 900 }}>
                 <TableHead>
                   <TableRow>
                     <TableCell>Product</TableCell>
@@ -191,7 +162,7 @@ export default function ProductsPage() {
                   {rows.map((p) => (
                     <ClickableRow key={p._id} label={`Open ${p.name}`} onOpen={() => navigate(ROUTES.productDetail(p._id))}>
                       <TableCell>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 220 }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: { xs: 180, sm: 220 } }}>
                           <ProductThumb product={p} />
                           <Typography variant="body2" sx={{ fontWeight: 600 }}>{p.name}</Typography>
                         </Box>

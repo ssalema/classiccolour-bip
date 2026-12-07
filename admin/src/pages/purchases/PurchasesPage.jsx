@@ -18,7 +18,7 @@ import { PERIODS, ROUTES } from '../../config/constants';
 import { describePeriod, resolveDateRange } from '../../utils/dateRange';
 import { formatCurrency, formatNumber } from '../../utils/format';
 import { DataTable, ListToolbar, useClampPage, useListState, usePeriodParams, useQueryParam, useRawParam } from '../customers/ui';
-import { PurchaseMobileRow, purchaseColumns } from './purchaseColumns';
+import { purchaseColumns } from './purchaseColumns';
 
 const STATUSES = [
   { value: 'all', label: 'All purchases' },
@@ -161,7 +161,6 @@ export default function PurchasesPage() {
             }
           />
         }
-        mobile={(p) => <PurchaseMobileRow p={p} />}
         footer={<PaginationBar page={list.page} limit={list.limit} total={meta?.total ?? 0} onPageChange={list.setPage} onLimitChange={list.setLimit} disabled={isLoading} />}
       />
     </>

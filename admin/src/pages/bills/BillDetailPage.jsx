@@ -51,10 +51,10 @@ function ItemsCard({ bill }) {
         <SectionHeader title="Items" subtitle={`${bill.items.length} ${bill.items.length === 1 ? 'item' : 'items'}`} />
       </Box>
       <TableContainer>
-        <Table size="small" aria-label="Bill items">
+        <Table size="small" aria-label="Bill items" sx={{ minWidth: 560 }}>
           <TableHead>
             <TableRow>
-              <TableCell sx={{ width: 76, whiteSpace: 'nowrap' }}>Sr. No.</TableCell>
+              <TableCell sx={{ width: { xs: 56, sm: 76 }, whiteSpace: 'nowrap' }}>Sr. No.</TableCell>
               <TableCell>Description</TableCell>
               <TableCell align="right">Qty</TableCell>
               <TableCell align="right">Rate</TableCell>
@@ -79,7 +79,7 @@ function ItemsCard({ bill }) {
           </TableBody>
         </Table>
       </TableContainer>
-      <Box sx={{ p: cardPadding, display: 'grid', gap: 0.75, maxWidth: 360, ml: 'auto' }}>
+      <Box sx={{ p: cardPadding, display: 'grid', gap: 0.75, maxWidth: { sm: 360 }, ml: 'auto' }}>
         <Row label="Subtotal" value={formatCurrency(bill.subtotal)} />
         {bill.itemDiscount > 0 && <Row label="Item discount" value={`− ${formatCurrency(bill.itemDiscount)}`} />}
         {bill.extraDiscount > 0 && <Row label="Extra discount" value={`− ${formatCurrency(bill.extraDiscount)}`} />}
@@ -179,8 +179,11 @@ export default function BillDetailPage() {
   const advance = bill.customerAccount?.advanceBalance ?? 0;
   const printing = actions.isBusy(bill, 'print');
 
+  // A fragment, so PageHeader lays out (and wraps) each button itself. A single wrapper here is held to its
+  // full one-line width on phones, which pushed Delete off-screen and made the whole page wider than the screen.
+  // The Print / PDF button warms the bill's PDF on hover by itself.
   const headerActions = (
-    <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1, justifyContent: { sm: 'flex-end' } }} onMouseEnter={() => actions.prefetch(bill)}>
+    <>
       <BillExportMenu bill={bill} actions={actions} variant="button" />
       {can(P.BILLS_EDIT) && !deleted && (
         <Button variant="outlined" component={RouterLink} to={ROUTES.billEdit(bill._id)} startIcon={<Pencil size={18} />}>
@@ -197,7 +200,7 @@ export default function BillDetailPage() {
           Delete
         </Button>
       )}
-    </Stack>
+    </>
   );
 
   return (
@@ -243,7 +246,7 @@ export default function BillDetailPage() {
         </Alert>
       )}
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 420px' }, gap: 2.5, alignItems: 'start' }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 420px' }, gap: 2.5, alignItems: 'start' }}>
         <Stack spacing={2.5} sx={{ minWidth: 0 }}>
           <Card sx={{ p: cardPadding }}>
             <SectionHeader title="Bill details" />

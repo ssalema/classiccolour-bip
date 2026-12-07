@@ -15,7 +15,7 @@ import { P } from '../../config/permissions';
 import { ROUTES } from '../../config/constants';
 import { formatCurrency, formatDate, formatNumber, formatPhone, initials } from '../../utils/format';
 import { CustomerFormDialog } from './CustomerFormDialog';
-import { DataTable, Field, ListToolbar, Money, useClampPage, useListState, useQueryParam } from './ui';
+import { DataTable, ListToolbar, Money, useClampPage, useListState, useQueryParam } from './ui';
 
 const FILTERS = [
   { value: 'all', label: 'All customers' },
@@ -149,19 +149,6 @@ export default function CustomersPage() {
             }
           />
         }
-        mobile={(c) => (
-          <>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, mb: 1 }}>
-              <NameCell c={c} />
-              <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>{formatPhone(c.phone)}</Typography>
-            </Box>
-            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
-              <Field label="Billed"><Money value={c.stats?.totalBilled} /></Field>
-              <Field label="Due"><Money value={c.stats?.outstanding} tone="due" /></Field>
-              <Field label="Advance"><Money value={c.advanceBalance} tone="credit" /></Field>
-            </Box>
-          </>
-        )}
         footer={
           <PaginationBar page={list.page} limit={list.limit} total={meta?.total ?? 0} onPageChange={list.setPage} onLimitChange={list.setLimit} disabled={isLoading} />
         }

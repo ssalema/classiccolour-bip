@@ -47,24 +47,12 @@ function ItemsCard({ purchase }) {
       <Box sx={{ p: cardPadding, pb: 0 }}>
         <SectionHeader title="Items" subtitle={`${formatNumber(purchase.items.length)} product${purchase.items.length === 1 ? '' : 's'}`} />
       </Box>
-      {/* Phones: stacked rows. */}
-      <Box sx={{ display: { xs: 'block', sm: 'none' } }}>
-        {purchase.items.map((i, n) => (
-          <Box key={i._id ?? n} sx={{ px: 2, py: 1.5, borderTop: 1, borderColor: 'divider', display: 'flex', justifyContent: 'space-between', gap: 1.5 }}>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>{i.productName}</Typography>
-              <Typography variant="caption" color="text.secondary">{formatNumber(i.qty)} {i.unit} × {formatCurrency(i.rate)}</Typography>
-            </Box>
-            <Money value={i.amount} strong />
-          </Box>
-        ))}
-      </Box>
-      <TableContainer sx={{ display: { xs: 'none', sm: 'block' } }}>
-        <Table size="small" aria-label="Purchase items">
+      <TableContainer>
+        <Table size="small" aria-label="Purchase items" sx={{ minWidth: 480 }}>
           <TableHead>
             <TableRow>
-              <TableCell sx={{ width: 76, whiteSpace: 'nowrap' }}>Sr. No.</TableCell>
-              <TableCell>Product</TableCell>
+              <TableCell sx={{ width: { xs: 56, sm: 76 }, whiteSpace: 'nowrap' }}>Sr. No.</TableCell>
+              <TableCell sx={{ minWidth: 160 }}>Product</TableCell>
               <TableCell align="right">Qty</TableCell>
               <TableCell align="right">Rate</TableCell>
               <TableCell align="right">Amount</TableCell>

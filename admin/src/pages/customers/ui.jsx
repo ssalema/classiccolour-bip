@@ -106,42 +106,19 @@ export function usePeriodParams(defaultPeriod = PERIODS.MONTHLY) {
 }
 
 /**
- * Table card body. columns = [{ key, label, align, render(row), sx }]. On phones (`mobile` given)
- * rows render as stacked cards instead of a wide table.
+ * Table card body. columns = [{ key, label, align, render(row), sx }]. Phones get the same table:
+ * it scrolls sideways once the screen is narrower than `minWidth`, so rows and columns stay intact.
  * `selectedIds` (optional Set of row ids) highlights rows picked for a bulk action.
  */
 export function DataTable({
-  columns, rows, loading, fetching, error, onRetry, onRowClick, rowLabel, empty, minWidth = 760, mobile, skeletonRows = 6, ariaLabel, toolbar, footer, selectedIds,
+  columns, rows, loading, fetching, error, onRetry, onRowClick, rowLabel, empty, minWidth = 760, skeletonRows = 6, ariaLabel, toolbar, footer, selectedIds,
 }) {
   const count = columns.length;
   return (
     <Card sx={{ position: 'relative', overflow: 'hidden' }}>
       {fetching && !loading && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2 }} />}
       {toolbar}
-      {mobile && (
-        <Box sx={{ display: { xs: 'block', sm: 'none' }, borderTop: toolbar ? 1 : 0, borderColor: 'divider' }}>
-          {loading && Array.from({ length: 4 }, (_, i) => (
-            <Box key={i} sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
-              <Skeleton width="50%" /><Skeleton width="80%" />
-            </Box>
-          ))}
-          {!loading && error && <ErrorState message={getErrorMessage(error)} onRetry={onRetry} />}
-          {!loading && !error && rows.length === 0 && empty}
-          {!loading && !error && rows.map((row) => (
-            <Box
-              key={row._id}
-              role={onRowClick ? 'button' : undefined}
-              tabIndex={onRowClick ? 0 : undefined}
-              onClick={onRowClick ? () => onRowClick(row) : undefined}
-              onKeyDown={onRowClick ? (e) => (e.key === 'Enter' ? onRowClick(row) : null) : undefined}
-              sx={{ p: 2, borderBottom: 1, borderColor: 'divider', cursor: onRowClick ? 'pointer' : 'default', bgcolor: selectedIds?.has(row._id) ? 'action.selected' : undefined, '&:active': { bgcolor: 'action.hover' } }}
-            >
-              {mobile(row)}
-            </Box>
-          ))}
-        </Box>
-      )}
-      <TableContainer sx={{ display: mobile ? { xs: 'none', sm: 'block' } : 'block', borderTop: toolbar ? 1 : 0, borderColor: 'divider' }}>
+      <TableContainer sx={{ borderTop: toolbar ? 1 : 0, borderColor: 'divider' }}>
         <Table sx={{ minWidth }} aria-label={ariaLabel}>
           <TableHead>
             <TableRow>
@@ -185,7 +162,7 @@ export function ListToolbar({ children }) {
   );
 }
 
-/** Label / value pair on a mobile card or info card. */
+/** Label / value pair on an info card. */
 export function Field({ label, children, hint }) {
   return (
     <Box sx={{ minWidth: 0 }}>
