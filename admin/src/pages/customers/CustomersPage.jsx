@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Avatar, Box, Button, IconButton, MenuItem, TextField, Tooltip, Typography } from '@mui/material';
+import { Avatar, Box, Button, MenuItem, TextField, Typography } from '@mui/material';
+import { avatarSize } from '../../theme/theme';
 import { HandCoins, Plus, RotateCcw, Users, Wallet, WalletCards } from 'lucide-react';
 import { customerApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
@@ -15,7 +16,8 @@ import { P } from '../../config/permissions';
 import { ROUTES } from '../../config/constants';
 import { formatCurrency, formatDate, formatNumber, formatPhone, initials } from '../../utils/format';
 import { CustomerFormDialog } from './CustomerFormDialog';
-import { DataTable, ListToolbar, Money, useClampPage, useListState, useQueryParam } from './ui';
+import { DataTable, ListToolbar, Money, ResetFiltersButton } from '../../components/common/DataTable';
+import { useClampPage, useListState, useQueryParam } from '../../hooks/useUrlState';
 
 const FILTERS = [
   { value: 'all', label: 'All customers' },
@@ -33,7 +35,7 @@ const SORTS = [
 function NameCell({ c }) {
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
-      <Avatar sx={{ width: 34, height: 34, fontSize: 14, fontWeight: 700, bgcolor: 'primary.main' }}>{initials(c.name)}</Avatar>
+      <Avatar sx={{ ...avatarSize.sm, bgcolor: 'primary.main' }}>{initials(c.name)}</Avatar>
       <Typography sx={{ fontWeight: 600, color: 'primary.main' }} noWrap>{c.name}</Typography>
     </Box>
   );
@@ -80,7 +82,7 @@ export default function CustomersPage() {
     { key: 'bills', label: 'Bills', align: 'right', render: (c) => formatNumber(c.stats?.billCount) },
     { key: 'billed', label: 'Total billed', align: 'right', render: (c) => <Money value={c.stats?.totalBilled} strong /> },
     { key: 'paid', label: 'Paid', align: 'right', render: (c) => <Money value={c.stats?.totalPaid} /> },
-    { key: 'due', label: 'Outstanding', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
+    { key: 'due', label: 'Due', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
     { key: 'advance', label: 'Advance', align: 'right', render: (c) => <Money value={c.advanceBalance} tone="credit" /> },
     { key: 'last', label: 'Last bill', render: (c) => formatDate(c.lastBillAt), sx: { color: 'text.secondary', whiteSpace: 'nowrap' } },
   ];
@@ -101,7 +103,7 @@ export default function CustomersPage() {
 
       <StatGrid>
         <StatCard label="Customers" value={formatNumber(summary?.customers)} icon={Users} loading={isLoading} />
-        <StatCard label="Total outstanding" value={formatCurrency(summary?.outstanding)} icon={HandCoins} tone="error" loading={isLoading} helper="Unpaid on bills" />
+        <StatCard label="Total due" value={formatCurrency(summary?.outstanding)} icon={HandCoins} tone="error" loading={isLoading} helper="Unpaid on bills" />
         <StatCard label="Advance held" value={formatCurrency(summary?.advance)} icon={WalletCards} tone="secondary" loading={isLoading} helper="Customer credit with the shop" />
         <StatCard label="Showing" value={formatNumber(meta?.total)} icon={Wallet} tone="info" loading={isLoading} helper={FILTERS.find((f) => f.value === filter)?.label} />
       </StatGrid>
@@ -127,13 +129,7 @@ export default function CustomersPage() {
               <TextField select size="small" label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)} sx={{ minWidth: 170, flex: 1 }}>
                 {SORTS.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
               </TextField>
-              {customized && (
-                <Tooltip title="Reset filters">
-                  <IconButton onClick={resetFilters} aria-label="Reset filters" sx={{ border: 1, borderColor: 'divider', alignSelf: 'center' }}>
-                    <RotateCcw size={18} />
-                  </IconButton>
-                </Tooltip>
-              )}
+              {customized && <ResetFiltersButton onClick={resetFilters} />}
             </Box>
           </ListToolbar>
         }

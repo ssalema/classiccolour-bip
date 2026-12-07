@@ -23,6 +23,8 @@ const purchaseSchema = new mongoose.Schema(
     // Supplier's own invoice number; unique per supplier among active purchases (see invoiceKey).
     invoiceNo: { type: String, trim: true, maxlength: 60, default: '' },
     invoiceKey: { type: String, default: undefined },
+    // Lower-cased words of company, products and invoice number, for index-backed search.
+    searchWords: { type: [String], default: undefined, select: false },
     date: { type: Date, required: true },
     items: {
       type: [purchaseItemSchema],
@@ -51,5 +53,6 @@ purchaseSchema.index({ date: -1, _id: -1 });
 purchaseSchema.index({ company: 1, date: -1, _id: -1 });
 purchaseSchema.index({ paymentStatus: 1, date: -1, _id: -1 });
 purchaseSchema.index({ 'items.product': 1, date: -1 });
+purchaseSchema.index({ searchWords: 1 });
 
 export const Purchase = mongoose.model('Purchase', purchaseSchema);

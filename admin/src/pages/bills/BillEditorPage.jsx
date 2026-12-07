@@ -8,23 +8,26 @@ import {
   Alert, Autocomplete, Box, Button, Card, Chip, CircularProgress, Divider, FormControlLabel, InputAdornment, MenuItem, Stack, Switch,
   TextField, Typography,
 } from '@mui/material';
-import { Save, Wallet } from 'lucide-react';
+import { Wallet } from 'lucide-react';
 import { billApi, customerApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { useDebounce } from '../../hooks/useDebounce';
 import { appTime, now } from '../../utils/appTime';
 import { formatCurrency } from '../../utils/format';
-import { applyServerErrors, getErrorMessage } from '../../utils/errors';
+import { applyServerErrors } from '../../utils/errors';
 import { newRequestId } from '../../utils/requestId';
 import { PAYMENT_MODES, PAYMENT_MODE_LABELS, ROUTES } from '../../config/constants';
 import { cardPadding, radius } from '../../theme/theme';
 import { PageHeader } from '../../components/common/PageHeader';
+import { EditorPageSkeleton } from '../../components/common/Skeletons';
+import { PageError } from '../../components/common/PageError';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { LocalizedDatePicker } from '../../components/common/LocalizedDatePicker';
 import { CONTACT_PATTERN, PhoneField } from '../../components/common/PhoneField';
 import { UnsavedChangesDialog } from '../../components/common/UnsavedChangesDialog';
-import { ErrorState } from '../../components/common/TableStates';
+import { CustomerSuggestField } from '../../components/common/CustomerSuggestField';
+import { FormActionBar, preventEnterSubmit } from '../../components/common/FormActionBar';
 import { BillItemsEditor, emptyItem } from './BillItemsEditor';
 import { computeTotals, isFractionalUnit, paymentBreakdown } from './billMath';
 
@@ -221,7 +224,13 @@ function DeliveryPersonFields({ control, register, setValue, errors }) {
   );
 }
 
-function TotalsPanel({ control, register, errors, isEdit, bill, customer, onSubmit, saving }) {
+/** Live total for the save bar. */
+function SaveBarTotal({ control }) {
+  const [items, extraDiscount] = useWatch({ control, name: ['items', 'extraDiscount'] });
+  return <>Total <Box component="strong" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(computeTotals(items, extraDiscount).total)}</Box></>;
+}
+
+function TotalsPanel({ control, register, errors, isEdit, bill, customer }) {
   const [items, extraDiscount, payAmount, useAdvance] = useWatch({ control, name: ['items', 'extraDiscount', 'payAmount', 'useAdvance'] });
   const totals = computeTotals(items, extraDiscount);
   const advanceBalance = customer?.advanceBalance ?? 0;
@@ -253,7 +262,7 @@ function TotalsPanel({ control, register, errors, isEdit, bill, customer, onSubm
         <>
           <Divider />
           <Row label="Already paid" value={formatCurrency(settled)} />
-          <Row label="Balance due" value={formatCurrency(editDue)} tone={editDue > 0 ? 'error.main' : 'success.main'} />
+          <Row label="Due" value={formatCurrency(editDue)} tone={editDue > 0 ? 'error.main' : 'success.main'} />
           {editExcess > 0 && (
             <Alert severity="info" variant="outlined" sx={{ py: 0 }}>
               {formatCurrency(editExcess)} paid over the new total will be added to the customer&apos;s advance.
@@ -301,7 +310,7 @@ function TotalsPanel({ control, register, errors, isEdit, bill, customer, onSubm
           <Box sx={{ display: 'grid', gap: 0.75, bgcolor: 'surface.muted', borderRadius: radius.md, p: 1.5 }}>
             {pay.advanceApplied > 0 && <Row label="Advance applied" value={formatCurrency(pay.advanceApplied)} />}
             <Row label="Cash applied" value={formatCurrency(pay.cashApplied)} />
-            <Row label="Balance due" value={formatCurrency(pay.balanceDue)} strong tone={pay.balanceDue > 0 ? 'error.main' : 'success.main'} />
+            <Row label="Due" value={formatCurrency(pay.balanceDue)} strong tone={pay.balanceDue > 0 ? 'error.main' : 'success.main'} />
           </Box>
           {pay.toAdvance > 0 && (
             <Alert severity="info" variant="outlined" icon={<Wallet size={18} />} sx={{ py: 0 }}>
@@ -310,17 +319,6 @@ function TotalsPanel({ control, register, errors, isEdit, bill, customer, onSubm
           )}
         </>
       )}
-
-      <Button
-        variant="contained"
-        size="large"
-        onClick={onSubmit}
-        disabled={saving}
-        startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <Save size={18} />}
-        sx={{ mt: 1 }}
-      >
-        {isEdit ? 'Save changes' : 'Save bill'}
-      </Button>
     </Card>
   );
 }
@@ -334,7 +332,7 @@ export default function BillEditorPage() {
   // "New bill" from a customer's page opens with their contact number, which looks the customer up.
   const [searchParams] = useSearchParams();
   const presetPhone = isEdit ? '' : (searchParams.get('phone') ?? '').replace(/\D/g, '').slice(-10);
-  const requestId = useRef(newRequestId()); // stable for this form, so a retried save bills once
+  const requestId = useRef(newRequestId()); // stable for this form, so a retried save bills (or edits) once
   const [conflict, setConflict] = useState(false);
   const loadedVersion = useRef(null);
 
@@ -355,6 +353,8 @@ export default function BillEditorPage() {
   useEffect(() => {
     if (!bill || loadedVersion.current === bill.updatedAt) return;
     loadedVersion.current = bill.updatedAt;
+    // A new version of the bill is a new edit.
+    requestId.current = newRequestId();
     reset(formFromBill(bill));
     setConflict(false);
   }, [bill, reset]);
@@ -392,7 +392,14 @@ export default function BillEditorPage() {
     setValue('useAdvance', (found.advanceBalance ?? 0) > 0, { shouldDirty: false });
   }, [isEdit, validPhone, lookup.isSuccess, lookup.data, phone, getValues, setValue, errors.name]);
 
-  // ---- save
+  // Picking a suggested customer (by name or number) fills their number, name and address.
+  const pickCustomer = (c) => {
+    const opts = { shouldDirty: true, shouldValidate: true };
+    setValue('phone', c.phone ?? '', opts);
+    setValue('name', c.name ?? '', opts);
+    if (c.address) setValue('address', c.address, { shouldDirty: true });
+  };
+
   const mutation = useApiMutation(
     (values) => {
       if (isEdit) {
@@ -404,6 +411,7 @@ export default function BillEditorPage() {
           extraDiscount: values.extraDiscount,
           notes: values.notes,
           updatedAt: bill.updatedAt,
+          requestId: requestId.current,
         });
       }
       const totals = computeTotals(values.items, values.extraDiscount);
@@ -443,28 +451,15 @@ export default function BillEditorPage() {
       }),
   );
 
-  // ---- render
   const crumbs = [
     { label: 'Bills', to: ROUTES.BILLS },
     ...(isEdit ? [{ label: bill?.billNo ?? 'Bill', to: ROUTES.billDetail(id) }, { label: 'Edit' }] : [{ label: 'New bill' }]),
   ];
 
   if (isEdit && billQuery.error) {
-    return (
-      <>
-        <PageHeader title="Edit bill" breadcrumbs={crumbs} />
-        <Card><ErrorState message={getErrorMessage(billQuery.error)} onRetry={billQuery.refetch} /></Card>
-      </>
-    );
+    return <PageError title="Edit bill" breadcrumbs={crumbs} error={billQuery.error} onRetry={billQuery.refetch} backTo={ROUTES.BILLS} backLabel="Back to bills" />;
   }
-  if (isEdit && !bill) {
-    return (
-      <>
-        <PageHeader title="Edit bill" breadcrumbs={crumbs} />
-        <Box sx={{ display: 'grid', placeItems: 'center', py: 10 }}><CircularProgress /></Box>
-      </>
-    );
-  }
+  if (isEdit && !bill) return <EditorPageSkeleton />;
   if (isEdit && bill.deletedAt) {
     return (
       <>
@@ -480,7 +475,7 @@ export default function BillEditorPage() {
   const advance = customer?.advanceBalance ?? 0;
 
   return (
-    <Box component="form" noValidate onSubmit={submit}>
+    <Box component="form" noValidate onSubmit={submit} onKeyDown={preventEnterSubmit}>
       <PageHeader
         title={isEdit ? `Edit ${bill.billNo}` : 'New bill'}
         subtitle={isEdit ? 'Number, date and contact number are fixed. Stock and the customer account update when you save.' : 'Pick products or type any description. Stock updates when you save.'}
@@ -507,7 +502,7 @@ export default function BillEditorPage() {
             <SectionHeader title="Bill & customer" />
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
               <TextField
-                label="Bill No"
+                label="Bill no."
                 size="small"
                 value={isEdit ? bill.billNo : numberQuery.data?.billNo ?? ''}
                 placeholder={numberQuery.isFetching ? 'Loading…' : ''}
@@ -532,19 +527,50 @@ export default function BillEditorPage() {
                 />
               )}
 
-              <TextField label="Customer name" size="small" {...register('name')} error={Boolean(errors.name)} helperText={errors.name?.message ?? ' '} />
               {isEdit ? (
-                <TextField label="Customer contact number" size="small" value={bill.customerPhone ?? ''} slotProps={{ input: { readOnly: true } }} />
+                <>
+                  <TextField label="Customer name" size="small" {...register('name')} error={Boolean(errors.name)} helperText={errors.name?.message ?? ' '} />
+                  <TextField label="Customer contact number" size="small" value={bill.customerPhone ?? ''} slotProps={{ input: { readOnly: true } }} />
+                </>
               ) : (
-                <PhoneField
-                  label="Customer contact number"
-                  size="small"
-                  autoFocus
-                  registration={register('phone')}
-                  error={errors.phone}
-                  helperText={validPhone && lookup.isSuccess ? (lookup.data ? 'Returning customer' : 'New customer: they will be added when you save') : ' '}
-                  endAdornment={validPhone && lookup.isFetching ? <CircularProgress size={16} /> : null}
-                />
+                <>
+                  <Controller
+                    name="name"
+                    control={control}
+                    render={({ field }) => (
+                      <CustomerSuggestField
+                        kind="name"
+                        label="Customer name"
+                        value={field.value}
+                        onChange={field.onChange}
+                        onBlur={field.onBlur}
+                        inputRef={field.ref}
+                        onPick={pickCustomer}
+                        error={errors.name}
+                        helperText=" "
+                      />
+                    )}
+                  />
+                  <Controller
+                    name="phone"
+                    control={control}
+                    render={({ field }) => (
+                      <CustomerSuggestField
+                        kind="phone"
+                        label="Customer contact number"
+                        autoFocus
+                        value={field.value}
+                        onChange={field.onChange}
+                        onBlur={field.onBlur}
+                        inputRef={field.ref}
+                        onPick={pickCustomer}
+                        error={errors.phone}
+                        helperText={validPhone && lookup.isSuccess ? (lookup.data ? 'Returning customer' : 'New customer: they will be added when you save') : ' '}
+                        endAdornment={validPhone && lookup.isFetching ? <CircularProgress size={16} /> : null}
+                      />
+                    )}
+                  />
+                </>
               )}
               <DeliveryPersonFields control={control} register={register} setValue={setValue} errors={errors} />
               <TextField
@@ -559,8 +585,8 @@ export default function BillEditorPage() {
               />
               {customer && (advance > 0 || outstanding > 0) && (
                 <Stack direction="row" spacing={1} sx={{ gridColumn: { sm: '1 / -1' }, flexWrap: 'wrap', rowGap: 1 }}>
-                  {advance > 0 && <Chip color="success" variant="outlined" label={`Advance ${formatCurrency(advance)}`} />}
-                  {outstanding > 0 && <Chip color="error" variant="outlined" label={`Outstanding ${formatCurrency(outstanding)}`} />}
+                  {advance > 0 && <Chip color="secondary" variant="outlined" label={`Advance ${formatCurrency(advance)}`} />}
+                  {outstanding > 0 && <Chip color="error" variant="outlined" label={`Due ${formatCurrency(outstanding)}`} />}
                 </Stack>
               )}
             </Box>
@@ -592,10 +618,15 @@ export default function BillEditorPage() {
           isEdit={isEdit}
           bill={bill}
           customer={customer}
-          onSubmit={submit}
-          saving={mutation.isPending}
         />
       </Box>
+
+      <FormActionBar
+        message={<SaveBarTotal control={control} />}
+        saveLabel={isEdit ? 'Save changes' : 'Save bill'}
+        saving={mutation.isPending}
+        cancelTo={isEdit ? ROUTES.billDetail(id) : ROUTES.BILLS}
+      />
 
       <UnsavedChangesDialog when={isDirty && !mutation.isPending} />
     </Box>

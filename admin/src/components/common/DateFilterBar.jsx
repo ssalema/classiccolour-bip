@@ -60,7 +60,6 @@ function PeriodToggle({ value, onChange }) {
 /**
  * Period filter: Monthly | Yearly | All time | Custom.
  * value = { period, month: 'YYYY-MM', year: 'YYYY', from: 'YYYY-MM-DD', to: 'YYYY-MM-DD' }
- * children render at the end of the bar (e.g. a reset button) and wrap with it.
  */
 export function DateFilterBar({ value, onChange, children }) {
   const { period, month, year, from, to } = value;

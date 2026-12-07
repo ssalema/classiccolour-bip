@@ -2,10 +2,8 @@ import mongoose from 'mongoose';
 import { supportsTransactions } from '../config/db.js';
 
 /**
- * Runs `work(session)` inside a MongoDB transaction. The driver retries the whole callback on
- * transient errors (write conflicts between two counters billing the same product), so `work`
- * must only touch the database through `session` and keep side effects (cache, logs, uploads)
- * for after it resolves. On a standalone server (no transactions) it runs with `session = null`.
+ * Runs `work(session)` in a MongoDB transaction. The driver may retry the whole callback, so keep
+ * side effects (cache, logs, uploads) until after it resolves. Without transactions, session = null.
  */
 export async function runInTransaction(work) {
   if (!supportsTransactions()) return work(null);
@@ -22,6 +20,19 @@ export async function runInTransaction(work) {
     return result;
   } finally {
     await session.endSession();
+  }
+}
+
+/**
+ * `runInTransaction` with an idempotency key: if a repeated request fails but its key is already
+ * saved, it is reported as a duplicate instead of an error, so money is never entered twice.
+ */
+export async function runOnceInTransaction(requestId, isRecorded, work) {
+  try {
+    return { duplicate: false, result: await runInTransaction(work) };
+  } catch (err) {
+    if (requestId && (await isRecorded(requestId))) return { duplicate: true };
+    throw err;
   }
 }
 

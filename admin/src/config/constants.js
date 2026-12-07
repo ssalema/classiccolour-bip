@@ -11,7 +11,6 @@ export const PERIODS = Object.freeze({
 });
 
 /** Units (mirror the server). PCS is counted in whole numbers; L and KG allow 3 decimals. */
-export const UNITS = Object.freeze({ L: 'L', KG: 'KG', PCS: 'PCS' });
 export const UNIT_OPTIONS = [
   { value: 'L', label: 'Litre (L)' },
   { value: 'KG', label: 'Kilogram (KG)' },
@@ -28,11 +27,9 @@ export const PAYMENT_MODE_LABELS = Object.freeze({
   adjustment: 'Adjustment',
 });
 
-export const PAYMENT_STATUS = Object.freeze({ PAID: 'paid', PARTIAL: 'partial', UNPAID: 'unpaid' });
-
 export const PAYMENT_STATUS_META = Object.freeze({
   paid: { label: 'Paid', color: 'success' },
-  partial: { label: 'Partial', color: 'warning' },
+  partial: { label: 'Partly paid', color: 'warning' },
   unpaid: { label: 'Unpaid', color: 'error' },
 });
 
@@ -42,7 +39,7 @@ export const BILL_RETENTION_DAYS = 30;
 export const BILL_STATUS_FILTERS = [
   { value: 'all', label: 'All bills' },
   { value: 'paid', label: 'Paid' },
-  { value: 'partial', label: 'Partial' },
+  { value: 'partial', label: 'Partly paid' },
   { value: 'unpaid', label: 'Unpaid' },
 ];
 

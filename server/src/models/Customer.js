@@ -32,6 +32,9 @@ const customerSchema = new mongoose.Schema(
 customerSchema.index({ phone: 1 }, { unique: true });
 customerSchema.index({ nameWords: 1 });
 customerSchema.index({ createdAt: -1, _id: -1 });
+// List sorts "Name" and "Highest sales".
+customerSchema.index({ name: 1, _id: 1 }, { collation: { locale: 'en', strength: 2 } });
+customerSchema.index({ 'stats.totalBilled': -1, _id: -1 });
 customerSchema.index({ 'stats.outstanding': -1, _id: -1 });
 customerSchema.index({ advanceBalance: -1, _id: -1 });
 customerSchema.index({ lastBillAt: -1, _id: -1 });

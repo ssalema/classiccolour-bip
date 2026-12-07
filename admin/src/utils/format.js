@@ -90,7 +90,7 @@ export const formatPhone = (value) => {
   return local.length === 10 ? `+91 ${local.slice(0, 5)} ${local.slice(5)}` : `+91 ${local}`;
 };
 
-/** Strips characters invalid in file names, plus control/format chars (e.g. U+202E, which can disguise "x.pdf"). */
+/** Strips characters invalid in file names, plus hidden control chars that can disguise the extension. */
 export const safeFileName = (name) =>
   name
     .replace(/[\p{Cc}\p{Cf}]+/gu, '')

@@ -21,7 +21,7 @@ export const PERMISSIONS = Object.freeze({
 });
 
 /** There are no roles: every active user can do everything. Checks stay so routes keep one place to guard. */
-export const ALL_PERMISSIONS = Object.freeze(Object.values(PERMISSIONS));
+const ALL_PERMISSIONS = Object.freeze(Object.values(PERMISSIONS));
 
 export const permissionsFor = () => ALL_PERMISSIONS;
 

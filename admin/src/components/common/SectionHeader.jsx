@@ -1,10 +1,7 @@
 import { Box, Typography } from '@mui/material';
 import { InfoTip } from './InfoTip';
 
-/**
- * Card section heading: title, optional subtitle underneath, optional action on the right.
- * `info` puts an InfoTip beside the title instead of a visible subtitle.
- */
+/** Card section heading with optional subtitle and action. `info` shows an InfoTip instead of a subtitle. */
 export function SectionHeader({ title, subtitle, info, action, sx }) {
   return (
     <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap', mb: 2, ...sx }}>

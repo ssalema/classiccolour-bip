@@ -76,6 +76,7 @@ export const updateBillSchema = z.object({
   extraDiscount: money('Extra discount').default(0),
   notes: optionalString(300),
   updatedAt: versionField,
+  requestId,
 });
 
 export const billPaymentSchema = z

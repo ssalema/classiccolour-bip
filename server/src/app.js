@@ -12,6 +12,7 @@ import { API_PREFIX } from './constants/index.js';
 import { apiLimiter } from './middlewares/rateLimiters.js';
 import { xssSanitizer } from './middlewares/sanitize.js';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
+import { serverTiming } from './middlewares/serverTiming.js';
 import v1Routes from './routes/v1.js';
 
 export function createApp() {
@@ -39,6 +40,8 @@ export function createApp() {
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
+      // Read by the panel to tell a slow internet connection from a slow server.
+      exposedHeaders: ['Server-Timing'],
       // Cache preflights for 2h (Chromium's max).
       maxAge: 7200,
     }),
@@ -53,6 +56,8 @@ export function createApp() {
   app.use(compression());
   app.use(express.json({ limit: '256kb' }));
   app.use(express.urlencoded({ extended: false, limit: '256kb' }));
+  // After the body parsers: time spent receiving the body over a slow link is not server time.
+  app.use(serverTiming);
   app.use(cookieParser());
   app.use(mongoSanitize({ replaceWith: '_' }));
   app.use(hpp());

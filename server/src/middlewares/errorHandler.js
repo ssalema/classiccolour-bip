@@ -29,6 +29,9 @@ function normalizeError(err) {
     ]);
   }
 
+  // MaxTimeMSExpired: a capped search scan ran too long.
+  if (err?.code === 50) return ApiError.badRequest('This search took too long. Try a more specific search.');
+
   if (err instanceof multer.MulterError) {
     const message = err.code === 'LIMIT_FILE_SIZE' ? 'File is too large' : err.message;
     return ApiError.badRequest(message, [{ field: err.field ?? 'file', message }]);

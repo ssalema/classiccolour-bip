@@ -4,6 +4,8 @@ const CACHE = 'classic-colour-shell-v1';
 const SHELL = '/';
 // On a slow connection, page loads fall back to the cached shell after this long.
 const NAVIGATION_TIMEOUT_MS = 3000;
+// Set when a new shell arrived while a page ran the old one; old assets are pruned later.
+const PRUNE_PENDING = '/__sw-prune-pending';
 
 const noop = () => undefined;
 
@@ -26,14 +28,22 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-/** Saves a fresh shell; on a new deployment, drops assets the new shell no longer uses. */
-async function updateShell(response) {
+/**
+ * Saves a fresh shell and, after a deploy, drops assets it no longer uses. If the page got the old
+ * cached shell, pruning waits for the next fresh load since that page still needs the old assets.
+ */
+async function updateShell(response, servedFresh) {
   const cache = await caches.open(CACHE);
   const html = await response.clone().text();
   const previous = await cache.match(SHELL);
   const changed = previous && (await previous.text()) !== html;
   await cache.put(SHELL, response);
-  if (!changed) return;
+  if (!changed && !(await cache.match(PRUNE_PENDING))) return;
+  if (!servedFresh()) {
+    await cache.put(PRUNE_PENDING, new Response(''));
+    return;
+  }
+  await cache.delete(PRUNE_PENDING);
 
   const keep = new Set([...html.matchAll(/\/assets\/[^"'\s)]+/g)].map((m) => m[0]));
   const requests = await cache.keys();
@@ -50,18 +60,33 @@ async function updateShell(response) {
 /** Network first, but a slow network falls back to the cached shell (the fresh one is still saved). */
 function handleNavigation(event) {
   let saved = Promise.resolve();
+  let networkDone = false;
+  let servedCached = false;
   const network = fetch(event.request).then((response) => {
-    if (response.ok) saved = updateShell(response.clone()).catch(noop);
+    networkDone = true;
+    if (response.ok) saved = updateShell(response.clone(), () => !servedCached).catch(noop);
     return response;
   });
   event.waitUntil(network.then(() => saved, noop));
 
   const slow = new Promise((resolve) => {
     setTimeout(resolve, NAVIGATION_TIMEOUT_MS);
-  }).then(() => caches.match(SHELL).then((cached) => cached ?? network));
+  }).then(() =>
+    caches.match(SHELL).then((cached) => {
+      if (!cached || networkDone) return network;
+      servedCached = true;
+      return cached;
+    }),
+  );
 
   event.respondWith(
-    Promise.race([network, slow]).catch(() => caches.match(SHELL).then((cached) => cached ?? Response.error())),
+    Promise.race([network, slow]).catch(() =>
+      caches.match(SHELL).then((cached) => {
+        if (!cached) return Response.error();
+        servedCached = true;
+        return cached;
+      }),
+    ),
   );
 }
 

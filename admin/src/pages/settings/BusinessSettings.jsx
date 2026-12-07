@@ -47,7 +47,7 @@ const toForm = (s) => ({
 
 const filledNumbers = (rows) => rows.map((r) => r.value.trim()).filter(Boolean);
 
-/** Body of changed fields; the number list is compared by value, since removing a row is not always flagged dirty. */
+/** Changed fields only; numbers are compared by value since a removed row isn't always marked dirty. */
 function toBody(values, dirtyFields, settings) {
   const { contactNumbers: _rows, ...rest } = changedValues(values, dirtyFields);
   const saved = (settings.contactNumbers ?? []).map(toLocalContact);

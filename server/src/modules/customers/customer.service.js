@@ -5,10 +5,10 @@ import { PAYMENT_KIND } from '../../constants/index.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { roundMoney } from '../../utils/money.js';
 import { buildPaginationMeta, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
-import { runInTransaction, isDuplicateKey } from '../../services/transaction.js';
+import { runInTransaction, runOnceInTransaction, isDuplicateKey } from '../../services/transaction.js';
 import { adjustCustomer, newBatchId, writePayments } from '../../services/ledger.js';
 import { audit } from '../../services/audit.js';
-import { invalidateCache } from '../../services/cache.js';
+import { cached, invalidateCache, TAGS } from '../../services/cache.js';
 import { advanceAppliedRows, allocateOldestFirst, billPaymentRows } from '../bills/billSettlement.js';
 
 const LIST_FIELDS = 'name phone address advanceBalance stats lastBillAt createdAt updatedAt';
@@ -30,26 +30,32 @@ function searchFilter(search) {
   return wordPrefixFilter('nameWords', search) ?? { _id: null };
 }
 
+/** Totals across every customer; cached until the next sales write. */
+const customerTotals = () =>
+  cached('customers:totals', async () => {
+    const [row] = await Customer.aggregate([
+      { $group: { _id: null, outstanding: { $sum: '$stats.outstanding' }, advance: { $sum: '$advanceBalance' }, count: { $sum: 1 } } },
+    ]);
+    return { customers: row?.count ?? 0, outstanding: roundMoney(row?.outstanding ?? 0), advance: roundMoney(row?.advance ?? 0) };
+  }, [TAGS.SALES]);
+
 export async function listCustomers({ page, limit, search, sort, order, filter }) {
   const query = { ...searchFilter(search) };
   if (filter === 'due') query['stats.outstanding'] = { $gt: 0 };
   if (filter === 'advance') query.advanceBalance = { $gt: 0 };
 
   let finder = Customer.find(query);
-  finder = sort === 'name' ? finder.collation({ locale: 'en', strength: 2 }).sort({ name: order === 'asc' ? 1 : -1, _id: 1 }) : finder.sort(sortSpec(SORTS[sort], order));
-  const [rows, total, totals] = await Promise.all([
+  // Name sort walks the { name, _id } collation index, so both keys go the same direction.
+  finder = sort === 'name'
+    ? finder.collation({ locale: 'en', strength: 2 }).sort(sortSpec('name', order))
+    : finder.sort(sortSpec(SORTS[sort], order));
+  const [rows, total, summary] = await Promise.all([
     finder.skip((page - 1) * limit).limit(limit).select(LIST_FIELDS).lean(),
     Customer.countDocuments(query),
-    Customer.aggregate([
-      { $group: { _id: null, outstanding: { $sum: '$stats.outstanding' }, advance: { $sum: '$advanceBalance' }, count: { $sum: 1 } } },
-    ]),
+    customerTotals(),
   ]);
   const meta = buildPaginationMeta({ page, limit, total });
-  meta.summary = {
-    customers: totals[0]?.count ?? 0,
-    outstanding: roundMoney(totals[0]?.outstanding ?? 0),
-    advance: roundMoney(totals[0]?.advance ?? 0),
-  };
+  meta.summary = summary;
   return { data: rows, meta };
 }
 
@@ -76,6 +82,7 @@ export async function createCustomer(body, ctx) {
   if (await Customer.exists({ phone: body.phone })) throw phoneTaken();
   try {
     const customer = await Customer.create(body);
+    invalidateCache(TAGS.SALES);
     await audit(ctx, { action: 'customer.create', entity: 'Customer', entityId: customer._id, label: customer.name });
     return customer.toObject();
   } catch (err) {
@@ -96,6 +103,8 @@ export async function updateCustomer(id, body, ctx) {
     if (isDuplicateKey(err, 'phone')) throw phoneTaken();
     throw err;
   }
+  // Names and phones also show on the dashboard's top-due list.
+  invalidateCache(TAGS.SALES);
   await audit(ctx, { action: 'customer.update', entity: 'Customer', entityId: customer._id, label: customer.name });
   return customer.toObject();
 }
@@ -106,9 +115,20 @@ export async function deleteCustomer(id, ctx) {
   if (!customer) throw ApiError.notFound('Customer not found');
   const [bills, payments] = await Promise.all([Bill.exists({ customer: id }), Payment.exists({ customer: id })]);
   if (bills || payments) throw ApiError.conflict('This customer has bills or payments, so it cannot be deleted.');
-  await Customer.deleteOne({ _id: id });
+  // A bill or payment saved after the checks above bumps these counters in its own transaction, so
+  // the delete only goes through while the customer is still untouched; the checks alone could race.
+  const { deletedCount } = await Customer.deleteOne({
+    _id: id,
+    'stats.billCount': { $not: { $gt: 0 } },
+    advanceBalance: { $not: { $gt: 0 } },
+    'stats.totalPaid': { $not: { $gt: 0 } },
+  });
+  if (!deletedCount) {
+    if (await Customer.exists({ _id: id })) throw ApiError.conflict('This customer has bills or payments, so it cannot be deleted.');
+    throw ApiError.notFound('Customer not found');
+  }
   await audit(ctx, { action: 'customer.delete', entity: 'Customer', entityId: customer._id, label: customer.name });
-  invalidateCache();
+  invalidateCache(TAGS.SALES);
   return customer;
 }
 
@@ -123,14 +143,12 @@ export async function listLedger(customerId, { page, limit }) {
 
 const alreadyRecorded = async (requestId) => Boolean(requestId && (await Payment.exists({ requestId })));
 
-/**
- * Money received from a customer. With `applyToBills`, unpaid bills are settled oldest first and
- * the rest becomes advance; without it the whole amount is advance.
- */
+/** Money from a customer. With `applyToBills`, unpaid bills are settled oldest first; the rest becomes advance. */
 export async function receivePayment(customerId, { amount, mode, date = new Date(), note, applyToBills, requestId }, ctx) {
-  if (await alreadyRecorded(requestId)) return { customer: await getCustomer(customerId), duplicate: true, allocated: 0, toAdvance: 0 };
+  const duplicate = async () => ({ customer: await getCustomer(customerId), duplicate: true, allocated: 0, toAdvance: 0 });
+  if (await alreadyRecorded(requestId)) return duplicate();
 
-  const outcome = await runInTransaction(async (session) => {
+  const { duplicate: repeated, result: outcome } = await runOnceInTransaction(requestId, alreadyRecorded, async (session) => {
     const customer = await Customer.findById(customerId).select('name').session(session).lean();
     if (!customer) throw ApiError.notFound('Customer not found');
 
@@ -157,8 +175,9 @@ export async function receivePayment(customerId, { amount, mode, date = new Date
     }, session);
     return { allocated, toAdvance: left, bills: allocations.length };
   });
+  if (repeated) return duplicate();
 
-  invalidateCache();
+  invalidateCache(TAGS.SALES);
   return { customer: await getCustomer(customerId), duplicate: false, ...outcome };
 }
 
@@ -183,14 +202,14 @@ export async function applyAdvance(customerId, ctx) {
     await audit(ctx, { action: 'customer.apply_advance', entity: 'Customer', entityId: customerId, label: customer.name, summary: `₹${applied} applied to ${allocations.length} bill(s)` }, session);
     return { applied, bills: allocations.length };
   });
-  invalidateCache();
+  invalidateCache(TAGS.SALES);
   return { customer: await getCustomer(customerId), ...outcome };
 }
 
 /** Pays advance back to the customer. Never more than the balance held. */
 export async function refundAdvance(customerId, { amount, mode, note, requestId }, ctx) {
   if (await alreadyRecorded(requestId)) return { customer: await getCustomer(customerId), duplicate: true };
-  await runInTransaction(async (session) => {
+  const { duplicate: repeated } = await runOnceInTransaction(requestId, alreadyRecorded, async (session) => {
     const customer = await Customer.findById(customerId).select('name advanceBalance').session(session).lean();
     if (!customer) throw ApiError.notFound('Customer not found');
     if (amount > customer.advanceBalance + 0.004) {
@@ -204,7 +223,8 @@ export async function refundAdvance(customerId, { amount, mode, note, requestId 
     await adjustCustomer(customerId, { advance: -amount }, session);
     await audit(ctx, { action: 'customer.refund', entity: 'Customer', entityId: customerId, label: customer.name, summary: `₹${amount} advance refunded (${mode})` }, session);
   });
-  invalidateCache();
+  if (repeated) return { customer: await getCustomer(customerId), duplicate: true };
+  invalidateCache(TAGS.SALES);
   return { customer: await getCustomer(customerId), duplicate: false };
 }
 

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Avatar, Box, Button, IconButton, MenuItem, TextField, Tooltip, Typography } from '@mui/material';
+import { Avatar, Box, Button, MenuItem, TextField, Typography } from '@mui/material';
+import { avatarSize } from '../../theme/theme';
 import { Building2, HandCoins, Plus, RotateCcw, ShoppingCart, Truck } from 'lucide-react';
 import { companyApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
@@ -15,7 +16,8 @@ import { P } from '../../config/permissions';
 import { formatCurrency, formatDate, formatNumber, initials } from '../../utils/format';
 import { ROUTES } from '../../config/constants';
 import { CompanyFormDialog } from './CompanyFormDialog';
-import { DataTable, ListToolbar, Money, useClampPage, useListState, useQueryParam } from '../customers/ui';
+import { DataTable, ListToolbar, Money, ResetFiltersButton } from '../../components/common/DataTable';
+import { useClampPage, useListState, useQueryParam } from '../../hooks/useUrlState';
 
 const FILTERS = [
   { value: 'all', label: 'All companies' },
@@ -32,7 +34,7 @@ const SORTS = [
 function NameCell({ c }) {
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
-      <Avatar variant="rounded" sx={{ width: 34, height: 34, fontSize: 14, fontWeight: 700, bgcolor: 'secondary.main' }}>{initials(c.name)}</Avatar>
+      <Avatar variant="rounded" sx={{ ...avatarSize.sm, bgcolor: 'secondary.main' }}>{initials(c.name)}</Avatar>
       <Typography sx={{ fontWeight: 600, color: 'primary.main' }} noWrap>{c.name}</Typography>
     </Box>
   );
@@ -78,7 +80,7 @@ export default function CompaniesPage() {
     { key: 'count', label: 'Purchases', align: 'right', render: (c) => formatNumber(c.stats?.purchaseCount) },
     { key: 'total', label: 'Total purchased', align: 'right', render: (c) => <Money value={c.stats?.totalPurchased} strong /> },
     { key: 'paid', label: 'Paid', align: 'right', render: (c) => <Money value={c.stats?.totalPaid} /> },
-    { key: 'due', label: 'Outstanding', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
+    { key: 'due', label: 'Due', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
     { key: 'last', label: 'Last purchase', render: (c) => formatDate(c.lastPurchaseAt), sx: { color: 'text.secondary', whiteSpace: 'nowrap' } },
   ];
 
@@ -93,7 +95,7 @@ export default function CompaniesPage() {
       <StatGrid>
         <StatCard label="Companies" value={formatNumber(summary?.companies)} icon={Building2} loading={isLoading} />
         <StatCard label="Total purchased" value={formatCurrency(summary?.purchased)} icon={ShoppingCart} tone="secondary" loading={isLoading} helper="All active purchases" />
-        <StatCard label="Outstanding" value={formatCurrency(summary?.outstanding)} icon={HandCoins} tone="error" loading={isLoading} helper="Still to pay suppliers" />
+        <StatCard label="Total due" value={formatCurrency(summary?.outstanding)} icon={HandCoins} tone="error" loading={isLoading} helper="Still to pay suppliers" />
         <StatCard label="Showing" value={formatNumber(meta?.total)} icon={Truck} tone="info" loading={isLoading} helper={FILTERS.find((f) => f.value === filter)?.label} />
       </StatGrid>
 
@@ -118,13 +120,7 @@ export default function CompaniesPage() {
               <TextField select size="small" label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)} sx={{ minWidth: 170, flex: 1 }}>
                 {SORTS.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
               </TextField>
-              {customized && (
-                <Tooltip title="Reset filters">
-                  <IconButton onClick={resetFilters} aria-label="Reset filters" sx={{ border: 1, borderColor: 'divider', alignSelf: 'center' }}>
-                    <RotateCcw size={18} />
-                  </IconButton>
-                </Tooltip>
-              )}
+              {customized && <ResetFiltersButton onClick={resetFilters} />}
             </Box>
           </ListToolbar>
         }

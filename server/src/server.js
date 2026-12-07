@@ -1,19 +1,21 @@
 import { env } from './config/env.js';
 import { logger } from './config/logger.js';
-import { connectDatabase, disconnectDatabase, warnOnMissingIndexes } from './config/db.js';
+import { connectDatabase, disconnectDatabase, supportsTransactions, warnOnMissingIndexes } from './config/db.js';
 import { createApp } from './app.js';
 import { Setting } from './models/Setting.js';
+import { backfillSearchFields } from './services/backfill.js';
 
 async function bootstrap() {
   await connectDatabase();
+  // Without transactions a failed save leaves half its writes behind, so never run production like that.
+  if (env.isProduction && !supportsTransactions()) {
+    throw new Error('MongoDB does not support transactions (not a replica set). Refusing to start in production. Use MongoDB Atlas or run mongod with --replSet.');
+  }
   await Setting.getSingleton();
 
   const app = createApp();
   if (env.isProduction) warnOnMissingIndexes();
-  if (env.isProduction && env.TRUST_PROXY === undefined) {
-    // A wrong hop count lets clients forge X-Forwarded-For and dodge the per-IP rate limits.
-    logger.warn('TRUST_PROXY is not set; assuming exactly one reverse proxy. Set it to match your hosting (see .env.example).');
-  }
+  backfillSearchFields();
   const server = app.listen(env.PORT, () => {
     logger.info(`🚀 Server running on port ${env.PORT}`);
   });

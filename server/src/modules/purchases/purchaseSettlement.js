@@ -7,8 +7,8 @@ import { createdByFields } from '../../services/audit.js';
 const CHANGED = 'This purchase changed while the payment was being saved. Please reload and try again.';
 
 /**
- * Adds (or, with a negative amount, removes) money paid on one purchase. Conditional on the paid
- * amount just read, so two payments saved at once cannot both pass the "not more than due" check.
+ * Adds (or, if negative, removes) money paid on one purchase.
+ * The update matches the paid amount just read, so two payments at once can't both pass the "not more than due" check.
  */
 export async function settlePurchase(purchase, amount, session) {
   const paidAmount = roundMoney(purchase.paidAmount + amount);

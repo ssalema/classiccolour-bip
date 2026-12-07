@@ -1,7 +1,7 @@
 import { Box, Button, Skeleton, TableCell, TableRow, Typography } from '@mui/material';
 import { Inbox as InboxRoundedIcon, CircleAlert as ErrorOutlineRoundedIcon } from 'lucide-react';
 import { alpha } from '@mui/material/styles';
-import { radius } from '../../theme/theme';
+import { iconStroke, radius } from '../../theme/theme';
 
 export function TableSkeletonRows({ rows = 5, columns }) {
   return Array.from({ length: rows }, (_, r) => (
@@ -32,7 +32,7 @@ export function EmptyState({ title = 'Nothing here yet', description, action, ic
           mb: 2,
         })}
       >
-        <Icon size={22} strokeWidth={1.75} />
+        <Icon size={22} strokeWidth={iconStroke.badge} />
       </Box>
       <Typography variant="subtitle1">{title}</Typography>
       {description && (

@@ -4,12 +4,6 @@ import { toLocalContact } from '../../utils/format';
 
 export const CONTACT_PATTERN = /^[6-9]\d{9}$/;
 
-/** Optional Indian contact number (clients are reached on their contact numbers). */
-export const contactNumberSchema = z
-  .string()
-  .trim()
-  .refine((v) => v === '' || CONTACT_PATTERN.test(v), 'Enter a valid 10-digit contact number');
-
 /** Optional 10-digit number that may also be a landline with STD code (business contact). */
 export const phoneNumberSchema = z
   .string()

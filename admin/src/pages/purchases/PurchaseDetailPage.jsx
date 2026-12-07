@@ -4,24 +4,25 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Box, Button, Card, Chip, Divider, IconButton, Link, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material';
-import { Building2, CalendarDays, FileText, HandCoins, History, Pencil, ReceiptText, Trash2, Undo2, Wallet } from 'lucide-react';
+import { Banknote, Building2, CalendarDays, FileText, History, Pencil, ReceiptText, Trash2, Undo2, Wallet } from 'lucide-react';
 import { purchaseApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
+import { PageError } from '../../components/common/PageError';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { PaymentDialog } from '../../components/common/PaymentDialog';
 import { PaymentStatusChip } from '../../components/common/StatusChip';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { DetailPageSkeleton } from '../../components/common/Skeletons';
-import { EmptyState, ErrorState } from '../../components/common/TableStates';
+import { EmptyState } from '../../components/common/TableStates';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { usePermission } from '../../hooks/usePermission';
 import { P } from '../../config/permissions';
 import { PAYMENT_MODE_LABELS, ROUTES } from '../../config/constants';
 import { cardPadding } from '../../theme/theme';
 import { EMPTY_VALUE, formatCurrency, formatDate, formatDateTime, formatNumber } from '../../utils/format';
-import { getErrorMessage } from '../../utils/errors';
-import { Field, HistoryList, Money, ReasonDialog } from '../customers/ui';
+import { Field, HistoryList, ReasonDialog } from '../../components/common/DetailParts';
+import { Money } from '../../components/common/DataTable';
 
 function InfoItem({ icon: Icon, label, children }) {
   return (
@@ -149,7 +150,9 @@ export default function PurchaseDetailPage() {
   const voidPayment = useApiMutation(({ paymentId, reason }) => purchaseApi.voidPayment(id, paymentId, { reason }), { successMessage: 'Payment voided' });
 
   if (isLoading) return <DetailPageSkeleton />;
-  if (error) return <Card><ErrorState message={getErrorMessage(error)} onRetry={refetch} /></Card>;
+  if (error) {
+    return <PageError title="Purchase" breadcrumbs={[{ label: 'Purchases', to: ROUTES.PURCHASES }]} error={error} onRetry={refetch} backTo={ROUTES.PURCHASES} backLabel="Back to purchases" />;
+  }
 
   const hasPaid = purchase.paidAmount > 0;
 
@@ -164,7 +167,7 @@ export default function PurchaseDetailPage() {
             <Button variant="outlined" color="error" startIcon={<Trash2 size={18} />} onClick={() => setDeleteOpen(true)}>Delete</Button>
             <Button variant="outlined" startIcon={<Pencil size={18} />} onClick={() => navigate(ROUTES.purchaseEdit(id))}>Edit</Button>
             {purchase.balanceDue > 0 && (
-              <Button variant="contained" startIcon={<HandCoins size={18} />} onClick={() => setPayOpen(true)}>Record payment</Button>
+              <Button variant="contained" startIcon={<Banknote size={18} />} onClick={() => setPayOpen(true)}>Record payment</Button>
             )}
           </>
         )}

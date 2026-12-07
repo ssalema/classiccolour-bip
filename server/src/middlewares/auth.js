@@ -5,7 +5,7 @@ import { verifyAccessToken } from '../utils/tokens.js';
 import { hasPermission } from '../constants/permissions.js';
 
 /** Short-lived user + session cache. Other instances only see a revocation after the TTL. */
-const AUTH_CACHE_TTL_MS = 60 * 1000;
+const AUTH_CACHE_TTL_MS = 15 * 1000;
 const AUTH_CACHE_MAX_ENTRIES = 1000;
 const authCache = new Map();
 // Bumped on every invalidation, so a lookup that started before it is never cached.
@@ -92,10 +92,4 @@ export const requirePermission = (...permissions) => (req, _res, next) => {
     return next(ApiError.forbidden('You do not have access to this action.'));
   }
   return next();
-};
-
-/** Route-level guard by HTTP method: reads need `view`, writes need `manage`. */
-export const permitByMethod = ({ view, manage }) => (req, res, next) => {
-  const isRead = req.method === 'GET' || req.method === 'HEAD';
-  return requirePermission(...(isRead ? [view, manage].flat().filter(Boolean) : [manage].flat()))(req, res, next);
 };

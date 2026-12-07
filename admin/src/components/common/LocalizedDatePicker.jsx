@@ -9,7 +9,7 @@ const DateCalendarPanel = lazy(loadCalendar);
 const preloadCalendar = () => loadCalendar().catch(() => {});
 
 const FORMAT = 'DD/MM/YYYY';
-/** MUI's calendar is a fixed 320px; narrower phones shrink it to the screen (7 day columns still fit at 280px). */
+/** MUI's calendar is a fixed 320px; shrink it to fit narrower phones. */
 const CALENDAR_WIDTH = 'min(320px, calc(100vw - 16px))';
 
 /** "06072026" -> "06/07/2026". Partial input keeps only the digits typed so far. */
@@ -23,8 +23,8 @@ function toText(value) {
 }
 
 /**
- * Masked DD/MM/YYYY text input plus the calendar popup. Hand-rolled because MUI's field shows
- * placeholder letters (YYYY) that can't be turned off. `onChange` fires only for a complete, valid date.
+ * Masked DD/MM/YYYY input with a calendar popup. Custom because MUI's field always shows "YYYY" placeholders.
+ * `onChange` fires only for a complete, valid date.
  */
 export function LocalizedDatePicker({
   label,
@@ -48,8 +48,7 @@ export function LocalizedDatePicker({
 
   const committed = toText(value);
 
-  // Sync with the committed value (calendar pick, clear, reset). Keyed on the formatted string so a
-  // new dayjs object on every parent render doesn't wipe the message shown.
+  // Sync with the committed value. Keyed on the string so a new dayjs object each render doesn't reset it.
   useEffect(() => {
     setText((current) => (current === committed ? current : committed));
     setIssue('');

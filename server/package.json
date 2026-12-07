@@ -13,14 +13,10 @@
     "db:indexes": "node src/scripts/syncIndexes.js",
     "db:rebuild": "node src/scripts/rebuildBalances.js",
     "admin:create": "node src/scripts/admin.js create",
-    "admin:reset-password": "node src/scripts/admin.js reset-password",
-    "seed": "node src/scripts/seed.js",
-    "seed:reset": "node src/scripts/seed.js --reset",
-    "seed:bin": "node src/scripts/seedRecycleBin.js"
+    "admin:reset-password": "node src/scripts/admin.js reset-password"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
-    "classic-colour-admin": "file:../admin",
     "cloudinary": "^2.11.0",
     "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",

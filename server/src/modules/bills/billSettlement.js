@@ -6,9 +6,8 @@ import { paymentStatusOf, roundMoney } from '../../utils/money.js';
 const BILL_CHANGED = 'This bill changed while the payment was being saved. Please reload it and try again.';
 
 /**
- * Adds cash and/or advance to a bill's settlement. The write only matches the state just read,
- * so two payments on the same bill can never both count against the same balance.
- * Settlement never bumps `updatedAt`: that stays the version of the bill's content.
+ * Adds cash and/or advance to a bill. The update matches the state just read, so two payments can't double-count.
+ * Does not bump `updatedAt`, which tracks the bill's content.
  */
 export async function settleBill(bill, { cash = 0, advance = 0 }, session) {
   const paidAmount = roundMoney(bill.paidAmount + cash);
@@ -25,10 +24,7 @@ export async function settleBill(bill, { cash = 0, advance = 0 }, session) {
   return updated;
 }
 
-/**
- * Spreads `amount` over a customer's unpaid bills, oldest first. `as` is 'cash' or 'advance'.
- * Returns the allocations and whatever could not be placed.
- */
+/** Spreads `amount` over a customer's unpaid bills, oldest first. `as` is 'cash' or 'advance'. */
 export async function allocateOldestFirst(customerId, amount, as, session) {
   const bills = await Bill.find({ customer: customerId, deletedAt: null, balanceDue: { $gt: 0 } })
     .sort({ date: 1, _id: 1 })

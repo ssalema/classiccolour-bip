@@ -3,7 +3,7 @@ import { control } from '../../theme/theme';
 
 /**
  * Outlined icon button with tooltip (`disabledReason` when disabled). Clicks don't bubble to the row.
- * `size="sm"` (34px) for tables, `size="md"` (40px) next to fields/buttons. Extra props go to IconButton.
+ * `size="sm"` for tables, `size="md"` next to fields/buttons.
  */
 export function ActionIconButton({
   title,
@@ -21,7 +21,7 @@ export function ActionIconButton({
   const dimension = control[size];
   return (
     <Tooltip title={disabled && disabledReason ? disabledReason : title}>
-      <span style={{ display: 'inline-flex', flexShrink: 0 }}>
+      <span className="ActionIconButton-root" style={{ display: 'inline-flex', flexShrink: 0, alignSelf: 'center' }}>
         <IconButton
           {...rest}
           size="small"

@@ -12,7 +12,6 @@ const ADVANCE_CHANGED = "The customer's advance balance changed while this was b
 
 /**
  * Changes a customer's running balances in one atomic update.
- * deltas: { advance, billCount, totalBilled, totalPaid, outstanding }; `lastBillAt` keeps the latest date.
  * Spending advance only matches while enough is left, so the balance can never go negative.
  */
 export async function adjustCustomer(customerId, deltas, session, { lastBillAt } = {}) {

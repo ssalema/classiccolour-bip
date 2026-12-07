@@ -10,7 +10,7 @@ const partsFormatter = new Intl.DateTimeFormat('en-GB', {
 });
 
 /** Calendar year, month (1-12) and day of a date in the app timezone. */
-export function toYearMonth(date) {
+function toYearMonth(date) {
   const parts = Object.fromEntries(partsFormatter.formatToParts(new Date(date)).map((p) => [p.type, p.value]));
   return { year: Number(parts.year), month: Number(parts.month), day: Number(parts.day) };
 }

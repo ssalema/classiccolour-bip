@@ -21,9 +21,8 @@ const schema = z.object({
 const defaults = { refundTo: 'advance', refundMode: 'cash' };
 
 /**
- * Moves a bill to the recycle bin. Money already paid goes to the customer's advance or back in hand;
- * stock sold on the bill is not returned to inventory. A restored bill comes back unpaid.
- * `bill` is a list row or a full bill; null keeps the dialog closed.
+ * Moves a bill to the recycle bin. Paid money goes to the customer's advance or back in hand;
+ * sold stock is not returned. A restored bill comes back unpaid.
  */
 export function DeleteBillDialog({ bill, onClose, onDeleted }) {
   const open = Boolean(bill);

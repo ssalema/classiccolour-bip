@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -8,7 +8,9 @@ import {
 import { productApi } from '../../api/services';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { applyServerErrors } from '../../utils/errors';
+import { newRequestId } from '../../utils/requestId';
 import { formatQty } from './format';
+import { radius } from '../../theme/theme';
 import { DialogCloseButton } from '../../components/common/DialogCloseButton';
 import { DialogFooter } from '../../components/common/DialogFooter';
 
@@ -36,11 +38,15 @@ export function AdjustStockDialog({ open, onClose, product }) {
     defaultValues: { mode: 'add', qty: '', reason: '' },
   });
 
+  // A fresh key per opening: a save retried after a lost response adjusts the stock once, not twice.
+  const requestId = useRef(newRequestId());
   useEffect(() => {
-    if (open) reset({ mode: 'add', qty: '', reason: '' });
+    if (!open) return;
+    requestId.current = newRequestId();
+    reset({ mode: 'add', qty: '', reason: '' });
   }, [open, reset]);
 
-  const adjust = useApiMutation((body) => productApi.adjustStock(product._id, body), { onSuccess: onClose });
+  const adjust = useApiMutation((body) => productApi.adjustStock(product._id, { ...body, requestId: requestId.current }), { onSuccess: onClose });
 
   const mode = watch('mode');
   const qty = roundQty(watch('qty'));
@@ -88,7 +94,7 @@ export function AdjustStockDialog({ open, onClose, product }) {
           helperText={errors.qty?.message}
         />
         <TextField label="Reason" placeholder="e.g. 2 tins damaged in transit" multiline minRows={2} {...register('reason')} error={Boolean(errors.reason)} helperText={errors.reason?.message} />
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', bgcolor: 'surface.muted', borderRadius: '8px', px: 2, py: 1.25 }}>
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', bgcolor: 'surface.muted', borderRadius: radius.md, px: 2, py: 1.25 }}>
           <Typography variant="body2" color="text.secondary">
             {formatQty(current)} {unit} → new stock
           </Typography>

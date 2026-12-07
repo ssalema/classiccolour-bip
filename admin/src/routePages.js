@@ -42,16 +42,29 @@ const PRELOADS = [
   [/^\/settings\/?$/, [pages.settings]],
 ];
 
+/** The signed-in shell (sidebar, top bar). Its own chunk, so the login page never downloads it. */
+export const loadAppLayout = () => import('./components/layout/AppLayout').then((m) => ({ default: m.AppLayout }));
+
 /** Preloads page chunks for the opened URL in parallel with the session refresh. */
 export function preloadRoute(pathname) {
   const match = PRELOADS.find(([pattern]) => pattern.test(pathname));
   // Errors are ignored; React.lazy retries and reports them on render.
   match?.[1].forEach((load) => load().catch(() => {}));
+  // All pages except login use the shell; on login it loads when idle so first paint isn't delayed.
+  if (!/^\/login\/?$/.test(pathname)) loadAppLayout().catch(() => {});
+  else whenIdle(() => loadAppLayout().catch(() => {}));
+}
+
+function whenIdle(run) {
+  if ('requestIdleCallback' in window) window.requestIdleCallback(run, { timeout: 5000 });
+  else setTimeout(run, 2000);
 }
 
 /** Loads every signed-in page chunk once the browser is idle, so navigation never waits. */
 export function preloadAllPages() {
-  const run = () => Object.entries(pages).forEach(([name, load]) => name !== 'login' && load().catch(() => {}));
-  if ('requestIdleCallback' in window) window.requestIdleCallback(run, { timeout: 5000 });
-  else setTimeout(run, 2000);
+  const run = () => {
+    Object.entries(pages).forEach(([name, load]) => name !== 'login' && load().catch(() => {}));
+    loadAppLayout().catch(() => {});
+  };
+  whenIdle(run);
 }

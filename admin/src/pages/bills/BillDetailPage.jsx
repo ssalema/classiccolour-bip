@@ -5,22 +5,22 @@ import {
   Alert, Box, Button, Card, CircularProgress, Divider, Link, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   Typography,
 } from '@mui/material';
-import { ArchiveRestore, CircleDollarSign, Pencil, Printer, Trash2 } from 'lucide-react';
+import { ArchiveRestore, Banknote, Pencil, Printer, Trash2 } from 'lucide-react';
 import { billApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { useBillActions } from '../../hooks/useBillActions';
 import { usePermission } from '../../hooks/usePermission';
 import { formatCurrency, formatDate, formatDateTime, formatNumber, formatPhone } from '../../utils/format';
-import { getErrorMessage } from '../../utils/errors';
 import { ROUTES } from '../../config/constants';
 import { P } from '../../config/permissions';
 import { cardPadding, radius } from '../../theme/theme';
 import { PageHeader } from '../../components/common/PageHeader';
+import { DetailPageSkeleton } from '../../components/common/Skeletons';
+import { PageError } from '../../components/common/PageError';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { PaymentDialog } from '../../components/common/PaymentDialog';
 import { PaymentStatusChip } from '../../components/common/StatusChip';
-import { ErrorState } from '../../components/common/TableStates';
 import { ScaledBillPreview } from '../../components/bill/ScaledBillPreview';
 import { DeleteBillDialog } from './DeleteBillDialog';
 import { BillExportMenu } from '../../components/bill/BillRowActions';
@@ -101,7 +101,7 @@ function PaymentSummary({ bill }) {
         {bill.advanceApplied > 0 && <Row label="Advance applied" value={formatCurrency(bill.advanceApplied)} />}
         <Divider sx={{ my: 0.5 }} />
         <Row
-          label="Balance due"
+          label="Due"
           value={formatCurrency(bill.balanceDue)}
           strong
           tone={bill.balanceDue > 0 ? 'error.main' : 'success.main'}
@@ -120,7 +120,7 @@ function PaymentSummary({ bill }) {
           }}
         >
           <Field label="Customer advance">
-            <Box component="span" sx={{ color: account.advanceBalance > 0 ? 'success.main' : 'text.primary' }}>{formatCurrency(account.advanceBalance)}</Box>
+            <Box component="span" sx={{ color: account.advanceBalance > 0 ? 'secondary.main' : 'text.primary' }}>{formatCurrency(account.advanceBalance)}</Box>
           </Field>
           <Field label="Total outstanding">
             <Box component="span" sx={{ color: account.stats?.outstanding > 0 ? 'error.main' : 'text.primary' }}>{formatCurrency(account.stats?.outstanding)}</Box>
@@ -158,32 +158,22 @@ export default function BillDetailPage() {
 
   const crumbs = [{ label: 'Bills', to: ROUTES.BILLS }, { label: bill?.billNo ?? 'Bill' }];
 
-  if (error) {
-    return (
-      <>
-        <PageHeader title="Bill" breadcrumbs={crumbs} />
-        <Card><ErrorState message={getErrorMessage(error)} onRetry={refetch} /></Card>
-      </>
-    );
-  }
-  if (isLoading || !bill) {
-    return (
-      <>
-        <PageHeader title="Bill" breadcrumbs={crumbs} />
-        <Box sx={{ display: 'grid', placeItems: 'center', py: 10 }}><CircularProgress /></Box>
-      </>
-    );
-  }
+  if (error) return <PageError title="Bill" breadcrumbs={crumbs} error={error} onRetry={refetch} backTo={ROUTES.BILLS} backLabel="Back to bills" />;
+  if (isLoading || !bill) return <DetailPageSkeleton />;
 
   const deleted = Boolean(bill.deletedAt);
   const advance = bill.customerAccount?.advanceBalance ?? 0;
   const printing = actions.isBusy(bill, 'print');
 
-  // A fragment, so PageHeader lays out (and wraps) each button itself. A single wrapper here is held to its
-  // full one-line width on phones, which pushed Delete off-screen and made the whole page wider than the screen.
-  // The Print / PDF button warms the bill's PDF on hover by itself.
+  // A fragment, not a wrapper, so PageHeader can wrap each button.
+  // A single wrapper pushed Delete off-screen on phones.
   const headerActions = (
     <>
+      {can(P.BILLS_DELETE) && !deleted && (
+        <Button variant="outlined" color="error" startIcon={<Trash2 size={18} />} onClick={() => setDeleteOpen(true)}>
+          Delete
+        </Button>
+      )}
       <BillExportMenu bill={bill} actions={actions} variant="button" />
       {can(P.BILLS_EDIT) && !deleted && (
         <Button variant="outlined" component={RouterLink} to={ROUTES.billEdit(bill._id)} startIcon={<Pencil size={18} />}>
@@ -191,13 +181,8 @@ export default function BillDetailPage() {
         </Button>
       )}
       {can(P.PAYMENTS_RECORD) && !deleted && bill.balanceDue > 0 && (
-        <Button variant="contained" startIcon={<CircleDollarSign size={18} />} onClick={() => setPaymentOpen(true)}>
+        <Button variant="contained" startIcon={<Banknote size={18} />} onClick={() => setPaymentOpen(true)}>
           Record payment
-        </Button>
-      )}
-      {can(P.BILLS_DELETE) && !deleted && (
-        <Button variant="outlined" color="error" startIcon={<Trash2 size={18} />} onClick={() => setDeleteOpen(true)}>
-          Delete
         </Button>
       )}
     </>
@@ -251,7 +236,7 @@ export default function BillDetailPage() {
           <Card sx={{ p: cardPadding }}>
             <SectionHeader title="Bill details" />
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)' }, gap: 2 }}>
-              <Field label="Bill No">{bill.billNo}</Field>
+              <Field label="Bill no.">{bill.billNo}</Field>
               <Field label="Date">{formatDate(bill.date)}</Field>
               <Field label="Customer">
                 {bill.customer ? (

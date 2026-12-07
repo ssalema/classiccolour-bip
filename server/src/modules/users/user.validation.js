@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { email, fullName as optionalName, password } from '../auth/auth.validation.js';
 
 
-/** The user name shown everywhere is the person's full name, so it is required. */
+/** Full name is shown everywhere as the user name, so it is required. */
 const requiredName = optionalName.pipe(z.string().min(1, 'User name is required'));
 
 export const createUserSchema = z.object({
@@ -17,6 +17,11 @@ export const updateUserSchema = z.object({
   isActive: z.boolean(),
 });
 
+/** `currentPassword` is the signed-in user's own password, so a stolen token alone can't change passwords. */
 export const resetPasswordSchema = z
-  .object({ password, confirmPassword: z.string().min(1, 'Please confirm the password') })
+  .object({
+    currentPassword: z.string().min(1, 'Enter your current password').max(72),
+    password,
+    confirmPassword: z.string().min(1, 'Please confirm the password'),
+  })
   .refine((d) => d.password === d.confirmPassword, { path: ['confirmPassword'], message: 'Passwords do not match' });

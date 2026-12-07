@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MAX_QTY, UNIT_VALUES } from '../../constants/index.js';
-import { money, paginationQuery, requiredString } from '../../utils/validators.js';
+import { money, paginationQuery, requestId, requiredString } from '../../utils/validators.js';
 
 const unit = z.enum(UNIT_VALUES, { error: 'Choose a unit (L, KG or PCS)' });
 
@@ -62,6 +62,7 @@ export const adjustStockSchema = z
       .max(MAX_QTY, 'Quantity is too large')
       .transform((v) => Math.round(v * 1000) / 1000),
     reason: requiredString('Reason', 300, 3),
+    requestId,
   })
   .refine((v) => v.mode === 'set' || v.qty > 0, { path: ['qty'], message: 'Quantity must be greater than 0' });
 

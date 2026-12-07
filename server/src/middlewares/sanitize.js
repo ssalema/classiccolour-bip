@@ -8,8 +8,6 @@ const filter = new FilterXSS({
   escapeHtml: (html) => html,
 });
 
-export const stripTags = (value) => filter.process(value);
-
 // Secrets are hashed, never rendered: filtering them would silently change the password.
 const SECRET_KEYS = new Set(['password', 'currentPassword', 'newPassword', 'confirmPassword']);
 

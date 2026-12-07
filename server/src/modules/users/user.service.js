@@ -16,10 +16,7 @@ export async function listUsers() {
 const emailTaken = () =>
   ApiError.conflict('Email is already in use', [{ field: 'email', message: 'Email is already in use' }]);
 
-/**
- * Internal handle (audit log, sessions) derived from the email's local part, e.g. "ravi.k" or "ravi.k2".
- * People sign in with their email; the username is never typed.
- */
+/** Internal username (audit log, sessions) from the email's local part, e.g. "ravi.k2". Never typed to sign in. */
 async function usernameFromEmail(email) {
   const base = (email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '') || 'user').padEnd(3, '0').slice(0, 44);
   for (let n = 1; n < 1000; n += 1) {
@@ -37,7 +34,16 @@ function rethrowDuplicate(err) {
 
 export async function createUser(body, ctx) {
   if (await User.exists({ email: body.email })) throw emailTaken();
-  const user = await User.create({ ...body, username: await usernameFromEmail(body.email) }).catch(rethrowDuplicate);
+  // Two people added at once with the same email name (ravi@a.com, ravi@b.com) can derive the same
+  // free username; the slower save then picks the next one instead of failing.
+  let user;
+  for (let attempt = 1; !user; attempt += 1) {
+    try {
+      user = await User.create({ ...body, username: await usernameFromEmail(body.email) });
+    } catch (err) {
+      if (!(err?.code === 11000 && err.keyPattern?.username) || attempt >= 5) rethrowDuplicate(err);
+    }
+  }
   await audit(ctx, { action: 'user.create', entity: 'User', entityId: user._id, label: user.email, summary: `Added ${user.fullName} (${user.email})` });
   return user.toJSON();
 }
@@ -90,11 +96,23 @@ export async function removeUserAvatar(id, ctx) {
 }
 
 /**
- * Sets a new password and signs the user out everywhere. Resetting your own password keeps
- * the session you are using (others are signed out) and returns a fresh access token for it,
- * since tokens issued before a password change are rejected.
+ * Sets a new password and signs the user out everywhere. Resetting your own keeps your current
+ * session and returns a fresh access token (older tokens are rejected).
  */
-export async function resetUserPassword(id, { password }, ctx) {
+export async function resetUserPassword(id, { currentPassword, password }, ctx) {
+  // Re-authenticate the person making the change, whoever's password it is.
+  const actor = await User.findById(ctx.user?.id).select('+password');
+  if (!actor || !(await actor.comparePassword(currentPassword))) {
+    throw ApiError.badRequest('Your current password is incorrect', [
+      { field: 'currentPassword', message: 'Your current password is incorrect' },
+    ]);
+  }
+  if (currentPassword === password && String(actor._id) === id) {
+    throw ApiError.badRequest('Choose a password different from the current one', [
+      { field: 'password', message: 'Choose a password different from the current one' },
+    ]);
+  }
+
   const user = await User.findById(id).select('+password');
   if (!user) throw ApiError.notFound('User not found');
   const keepSession = String(user._id) === ctx.user?.id ? ctx.sessionId : null;

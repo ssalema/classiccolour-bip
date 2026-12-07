@@ -1,16 +1,7 @@
 /**
- * Owner account CLI. The password is typed at a hidden prompt (twice) and only its bcrypt hash is
- * stored: it never lives in the repo, an env file or a log, and it is never printed.
- *
- *   npm run admin:create                   First account. Refuses once any user exists,
- *                                          so it cannot be used to take over the system.
- *   npm run admin:reset-password [email]   Locked out: sets a new password, re-activates the account,
- *                                          signs out every session and lifts the login block.
- *                                          Needs shell access to the server, the right trust level
- *                                          for a recovery path.
- *
- * Non-interactive (CI / containers): set ADMIN_EMAIL, ADMIN_USERNAME, ADMIN_PASSWORD (and optionally
- * ADMIN_FULLNAME) for that one command only, and remove them afterwards. Weak values are rejected.
+ * Usage: npm run admin:create (first account only) | npm run admin:reset-password [email]
+ * Owner account CLI. The password is typed at a hidden prompt; only its bcrypt hash is stored.
+ * Non-interactive: set ADMIN_EMAIL, ADMIN_USERNAME, ADMIN_PASSWORD for that one run only.
  */
 import readline from 'node:readline';
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
@@ -60,7 +51,7 @@ async function readPassword(username) {
         'or set ADMIN_PASSWORD for this one command.',
     );
   }
-  console.log('Password: at least 8 characters, with a letter and a number.');
+  console.log('Password: at least 10 characters, with a letter and a number, not a common password.');
   const first = await ask('New password (hidden): ', { hidden: true });
   const password = validatePassword(first, username);
   const again = await ask('Repeat password: ', { hidden: true });

@@ -21,7 +21,7 @@ const DEFAULT_PRINT = {
 const lineAmount = (qty, rate, disc) => roundMoney((Number(qty) || 0) * (Number(rate) || 0) * (1 - (Number(disc) || 0) / 100));
 
 /** Normalises a saved bill or an editor draft into what the paper shows; amounts are recomputed for drafts. */
-export function normalizeBill(bill) {
+function normalizeBill(bill) {
   const items = (bill.items ?? [])
     .filter((i) => String(i.description ?? '').trim())
     .map((i) => ({
@@ -105,10 +105,7 @@ function Header({ business, print, logoUrl, pageLabel }) {
   );
 }
 
-/**
- * The A5 bill, one `.bl-page` per A5_ITEM_LIMIT rows; totals print on the last page.
- * `business` = settings (siteName, tagline, address, contactNumbers, email, gstin, billing, print).
- */
+/** The A5 bill: one `.bl-page` per A5_ITEM_LIMIT rows; totals print on the last page. */
 export function BillSheet({ bill, business = {}, logoUrl = '' }) {
   const data = normalizeBill(bill);
   const print = { ...DEFAULT_PRINT, ...(business.print ?? {}) };

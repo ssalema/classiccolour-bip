@@ -51,6 +51,7 @@ export const updatePurchaseSchema = z.object({
   items,
   notes: optionalString(300),
   updatedAt: versionField,
+  requestId,
 });
 
 export const listPurchasesQuery = z

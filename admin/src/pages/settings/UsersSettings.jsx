@@ -14,7 +14,8 @@ import { queryKeys } from '../../api/queryKeys';
 import { useAuth } from '../../context/AuthContext';
 import { applyServerErrors, getErrorMessage } from '../../utils/errors';
 import { formatDate, formatDateTime, formatRelativeTime, initials } from '../../utils/format';
-import { cardPadding } from '../../theme/theme';
+import { avatarSize, cardPadding } from '../../theme/theme';
+import { thumbnailUrl } from '../../utils/cloudinary';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { ActionIconButton, RowActions } from '../../components/common/ActionIconButton';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
@@ -31,12 +32,21 @@ const email = z
   .max(254, 'Email is too long')
   .pipe(z.email('Enter a valid email address'));
 const fullName = z.string().trim().min(1, 'User name is required').max(80, 'Name is too long');
+// Mirrors the server rule (server/src/modules/auth/auth.validation.js).
+const WEAK_FRAGMENTS = [
+  'password', 'passw0rd', 'qwerty', 'asdfgh', 'zxcvbn', '123456', '654321', 'abcdef', 'abc123',
+  'admin', 'welcome', 'letmein', 'iloveyou', 'monkey', 'dragon', 'india', 'classic', 'colour', 'color',
+];
+const isUncommon = (v) => !WEAK_FRAGMENTS.some((w) => v.toLowerCase().includes(w));
+const hasVariety = (v) => new Set(v.toLowerCase()).size >= 5;
 const password = z
   .string()
-  .min(8, 'At least 8 characters')
+  .min(10, 'At least 10 characters')
   .max(72, 'At most 72 characters')
   .regex(/[A-Za-z]/, 'Must contain a letter')
-  .regex(/\d/, 'Must contain a number');
+  .regex(/\d/, 'Must contain a number')
+  .refine(hasVariety, 'Repeats too few characters')
+  .refine(isUncommon, 'Too common or easy to guess');
 
 const createSchema = z
   .object({ email, fullName, password, confirmPassword: z.string().min(1, 'Please confirm the password') })
@@ -46,13 +56,18 @@ const editSchema = z.object({ email, fullName, isActive: z.boolean() });
 /** What a person signs in with; older accounts without an email still use their username. */
 const loginIdOf = (u) => u?.email || u?.username || '';
 const resetSchema = z
-  .object({ password, confirmPassword: z.string().min(1, 'Please confirm the password') })
+  .object({
+    currentPassword: z.string().min(1, 'Enter your current password'),
+    password,
+    confirmPassword: z.string().min(1, 'Please confirm the password'),
+  })
   .refine((d) => d.password === d.confirmPassword, { path: ['confirmPassword'], message: 'Passwords do not match' });
 
 const PASSWORD_RULES = [
-  { label: 'At least 8 characters', test: (v) => v.length >= 8 },
+  { label: 'At least 10 characters', test: (v) => v.length >= 10 },
   { label: 'Contains a letter', test: (v) => /[A-Za-z]/.test(v) },
   { label: 'Contains a number', test: (v) => /\d/.test(v) },
+  { label: 'Not a common password or the shop name', test: (v) => v.length > 0 && isUncommon(v) && hasVariety(v) },
 ];
 
 /** Live checklist of the password rules; each turns green once the typed value meets it. */
@@ -235,7 +250,7 @@ function UserFormDialog({ open, user, isSelf, onClose }) {
             <PasswordInput label="Password" registration={register('password')} error={errors.password} />
             <PasswordInput label="Confirm password" registration={register('confirmPassword')} error={errors.confirmPassword} />
             <Typography variant="caption" color="text.secondary" sx={{ gridColumn: '1 / -1' }}>
-              At least 8 characters with a letter and a number. Share it privately; it can be changed later with Reset password.
+              At least 10 characters with a letter and a number, not a common password. Share it privately; it can be changed later with Reset password.
             </Typography>
           </>
         )}
@@ -249,11 +264,11 @@ function ResetPasswordDialog({ user, isSelf, onClose }) {
   const { applySession } = useAuth();
   const { register, control, handleSubmit, reset, setError, formState: { errors } } = useForm({
     resolver: zodResolver(resetSchema),
-    defaultValues: { password: '', confirmPassword: '' },
+    defaultValues: { currentPassword: '', password: '', confirmPassword: '' },
   });
   const newPassword = useWatch({ control, name: 'password' }) ?? '';
   useEffect(() => {
-    if (user) reset({ password: '', confirmPassword: '' });
+    if (user) reset({ currentPassword: '', password: '', confirmPassword: '' });
   }, [user, reset]);
   const mutation = useUserMutation((values) => userApi.resetPassword(user._id, values), {
     // Own password: the server keeps this session and sends a fresh access token for it.
@@ -276,6 +291,12 @@ function ResetPasswordDialog({ user, isSelf, onClose }) {
             <>Sets a new password for <b>{loginIdOf(user)}</b> and signs them out on every device.</>
           )}
         </Typography>
+        <PasswordInput
+          label={isSelf ? 'Current password' : 'Your password'}
+          autoComplete="current-password"
+          registration={register('currentPassword')}
+          error={errors.currentPassword}
+        />
         <PasswordInput label="New password" registration={register('password')} error={errors.password} />
         <PasswordInput label="Confirm password" registration={register('confirmPassword')} error={errors.confirmPassword} />
         <PasswordRules value={newPassword} />
@@ -341,7 +362,7 @@ export function UsersSettings() {
                   <TableRow key={u._id} hover>
                     <TableCell>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                        <Avatar src={u.avatar?.url || undefined} sx={{ width: 34, height: 34, bgcolor: 'primary.main', fontSize: 13, fontWeight: 700 }}>
+                        <Avatar src={thumbnailUrl(u.avatar?.url, avatarSize.sm.width)} sx={{ ...avatarSize.sm, bgcolor: 'primary.main' }}>
                           {initials(u.fullName || '?')}
                         </Avatar>
                         <Box sx={{ minWidth: 0 }}>

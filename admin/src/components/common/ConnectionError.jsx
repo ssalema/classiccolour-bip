@@ -1,14 +1,16 @@
 import { Box, Button, CircularProgress, Typography } from '@mui/material';
 import { WifiOff as WifiOffRoundedIcon, Gauge as NetworkCheckRoundedIcon, CloudOff as CloudOffRoundedIcon, Hourglass as HourglassTopRoundedIcon } from 'lucide-react';
-import { fullViewportHeight } from '../../theme/theme';
+import { fullViewportHeight, iconStroke } from '../../theme/theme';
 import { useOnline } from '../../hooks/useOnline';
 import { getNetworkIssue, NETWORK_ISSUES } from '../../utils/errors';
 
 // Internet problems are warnings the user can act on; a failing server is an error.
 const ICONS = {
   offline: { Icon: WifiOffRoundedIcon, color: 'warning' },
+  noInternet: { Icon: WifiOffRoundedIcon, color: 'warning' },
   slow: { Icon: NetworkCheckRoundedIcon, color: 'warning' },
   timeout: { Icon: HourglassTopRoundedIcon, color: 'warning' },
+  serverSlow: { Icon: HourglassTopRoundedIcon, color: 'warning' },
   unreachable: { Icon: CloudOffRoundedIcon, color: 'error' },
   server: { Icon: CloudOffRoundedIcon, color: 'error' },
 };
@@ -27,7 +29,7 @@ export function ConnectionError({ error, onRetry, retrying = false }) {
   return (
     <Box sx={{ ...fullViewportHeight, display: 'grid', placeItems: 'center', p: 3, textAlign: 'center' }}>
       <Box sx={{ width: '100%', maxWidth: 520 }} role="alert" aria-live="assertive">
-        <Box sx={{ color: `${color}.main`, mb: 1, display: 'flex', justifyContent: 'center' }}><Icon size={56} strokeWidth={1.5} /></Box>
+        <Box sx={{ color: `${color}.main`, mb: 1, display: 'flex', justifyContent: 'center' }}><Icon size={56} strokeWidth={iconStroke.hero} /></Box>
         <Typography variant="h5" gutterBottom>
           {issue.title}
         </Typography>

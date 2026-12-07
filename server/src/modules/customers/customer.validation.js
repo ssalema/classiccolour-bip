@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import {
   requiredContact,
-  optionalDate,
   optionalString,
   paginationQuery,
   pastDate,
@@ -49,5 +48,3 @@ export const refundSchema = z.object({
   note: optionalString(300),
   requestId,
 });
-
-export const reportQuery = z.object({ from: optionalDate, to: optionalDate });

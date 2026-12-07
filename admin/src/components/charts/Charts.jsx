@@ -46,10 +46,7 @@ function useWidth() {
 /** Resolves a series colour: a palette path like 'primary.main' / 'chart.bar2' or a raw colour. */
 const colorOf = (palette, color) => color.split('.').reduce((o, k) => o?.[k], palette) ?? color;
 
-/**
- * Grouped bar chart.
- * points = [{ label, [series.key]: number, ... }], series = [{ key, label, color }]
- */
+/** Grouped bar chart. points = [{ label, [series.key]: number }], series = [{ key, label, color }] */
 export function BarChart({ title, points, series, height = 280, format = formatCurrency }) {
   const { palette, typography } = useTheme();
   const [ref, width] = useWidth();
@@ -148,7 +145,7 @@ export function DonutChart({ slices, size = 180, thickness = 26, center, format 
       <Box sx={{ display: 'grid', gap: 1, minWidth: 160, flex: '1 1 160px' }}>
         {slices.map((s) => (
           <Box key={s.label} sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
-            <Box sx={{ width: 10, height: 10, borderRadius: '3px', bgcolor: colorOf(palette, s.color), flexShrink: 0 }} />
+            <Box sx={{ width: 10, height: 10, borderRadius: radius.xs, bgcolor: colorOf(palette, s.color), flexShrink: 0 }} />
             <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }} noWrap>{s.label}</Typography>
             <Typography variant="body2" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{format(s.value)}</Typography>
           </Box>
@@ -158,10 +155,7 @@ export function DonutChart({ slices, size = 180, thickness = 26, center, format 
   );
 }
 
-/**
- * Card holding a chart with a Chart / Table toggle (the table shows the same rows).
- * columns = [{ key, label, format?, align? }] for the table; `chart` renders the chart view.
- */
+/** Chart card with a Chart / Table toggle. `columns` = [{ key, label, format?, align? }] for the table view. */
 export function ChartCard({ title, subtitle, loading, action, chart, rows = [], columns = [], height = 280, chartIcon = 'bar' }) {
   const [view, setView] = useState('chart');
   const ChartIcon = chartIcon === 'pie' ? ChartPie : ChartColumn;

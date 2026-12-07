@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { API_BASE_URL } from '../config/constants';
+import { diagnoseNetworkError, recordTiming } from './connection';
 
 // Access token lives only in memory (limits XSS exposure); refresh token is an httpOnly cookie.
 let accessToken = null;
@@ -57,8 +58,15 @@ http.interceptors.request.use(async (config) => {
     await refreshSession().catch(() => {});
   }
   if (accessToken) config.headers.Authorization = `Bearer ${accessToken}`;
+  // Started after any session wait, so only the request itself is timed.
+  config.sentAt = performance.now();
   return config;
 });
+
+/** Feeds the slow-connection check with how long this call spent on the internet. */
+const timeResponse = (response) => {
+  if (response?.config?.sentAt) recordTiming(performance.now() - response.config.sentAt, response.headers);
+};
 
 /** Only a 401 means the session is gone; timeouts, network errors and 5xx must not sign out. */
 export const isSessionRejected = (error) => error?.response?.status === 401;
@@ -78,7 +86,7 @@ const postRefresh = (timeout) =>
   oneTabAtATime(() => axios.post(`${API_BASE_URL}/auth/refresh`, null, { withCredentials: true, timeout }));
 
 /** Quick failure: a waking server's proxy (502-504) or a dropped connection. */
-export const isFastFailure = (error) => [502, 503, 504].includes(error?.response?.status) || error?.code === 'ERR_NETWORK';
+const isFastFailure = (error) => [502, 503, 504].includes(error?.response?.status) || error?.code === 'ERR_NETWORK';
 
 /** Page-load / "Try again" restore: longer timeout, one retry if the server is waking. */
 const restoreSession = () =>
@@ -95,6 +103,8 @@ function refreshSession(restore = false) {
         tokenStore.set(data.data.accessToken);
         return data.data;
       })
+      // No answer: find out whether the internet or the server is at fault, for the message shown.
+      .catch((error) => diagnoseNetworkError(error).then(() => Promise.reject(error)))
       .finally(() => {
         refreshPromise = null;
       });
@@ -119,8 +129,12 @@ export function takeSessionRestore() {
 }
 
 http.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    timeResponse(response);
+    return response;
+  },
   async (error) => {
+    timeResponse(error.response);
     const original = error.config;
     const status = error.response?.status;
     if (status === 401 && original && !original._retry && !isAuthEndpoint(original.url)) {
@@ -137,6 +151,8 @@ http.interceptors.response.use(
         return Promise.reject(refreshError);
       }
     }
+    // No answer: find out whether the internet or the server is at fault, for the message shown.
+    await diagnoseNetworkError(error);
     return Promise.reject(error);
   },
 );

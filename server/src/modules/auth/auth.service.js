@@ -11,8 +11,13 @@ import { invalidateAuthCache } from '../../middlewares/auth.js';
 
 /** A refresh token reused within this window (parallel tabs, lost response) is not treated as theft. */
 const ROTATION_GRACE_MS = 2 * 60 * 1000;
-/** More replays than this in the grace window is not tabs racing: treat it as theft. */
-const MAX_GRACE_USES = 5;
+/**
+ * On a flaky connection the refreshed cookie can be lost. Until this long after rotation, a replay
+ * is accepted if no newer token of the session has been used since (the browser never got it).
+ */
+const LOST_RESPONSE_GRACE_MS = 30 * 60 * 1000;
+/** More replays than this is not tabs racing or a flaky link: treat it as theft. */
+const MAX_GRACE_USES = 10;
 
 // Dummy hash keeps login timing constant when the user does not exist.
 const dummyHash = bcrypt.hash(crypto.randomUUID(), env.bcryptSaltRounds);
@@ -20,8 +25,9 @@ const dummyHash = bcrypt.hash(crypto.randomUUID(), env.bcryptSaltRounds);
 const clientUserAgent = (meta) => meta.userAgent?.slice(0, 300) ?? '';
 const clientIp = (meta) => meta.ip?.slice(0, 60) ?? '';
 
-function saveSession(user, meta, family, refreshToken, startedAt) {
+function saveSession(user, meta, family, refreshToken, startedAt, { viaGrace = false } = {}) {
   return RefreshToken.create({
+    viaGrace,
     user: user._id,
     tokenHash: hashToken(refreshToken),
     family,
@@ -40,8 +46,9 @@ async function createSession(user, meta, family = crypto.randomUUID()) {
 }
 
 export async function login({ email, password }, meta) {
-  // Stored lower-case and the login schema lower-cases what was typed. No "@" means a legacy username.
-  const user = await User.findOne(email.includes('@') ? { email } : { username: email }).select('+password');
+  // No "@" means a legacy username, accepted only for accounts with no email yet.
+  const query = email.includes('@') ? { email } : { username: email, email: { $in: [null, ''] } };
+  const user = await User.findOne(query).select('+password');
   const valid = user ? await user.comparePassword(password) : await bcrypt.compare(password, await dummyHash);
 
   if (!user || !valid) {
@@ -65,11 +72,18 @@ export async function login({ email, password }, meta) {
   return { user: user.toJSON(), accessToken: signAccessToken(user, family), refreshToken };
 }
 
-/** Grace replays must come from the same client; a stolen copy used elsewhere trips reuse detection. */
+/**
+ * Grace replays must come from the same browser; a stolen copy used elsewhere trips reuse detection.
+ * IP is not compared: it changes when a phone switches Wi-Fi/mobile data, exactly when responses get lost.
+ */
 async function sameClientAsRotation(stored, meta) {
-  const successor = await RefreshToken.findOne({ tokenHash: stored.replacedBy }).select('ip userAgent').lean();
-  return Boolean(successor) && (successor.ip ?? '') === clientIp(meta) && (successor.userAgent ?? '') === clientUserAgent(meta);
+  const successor = await RefreshToken.findOne({ tokenHash: stored.replacedBy }).select('userAgent').lean();
+  return Boolean(successor) && (successor.userAgent ?? '') === clientUserAgent(meta);
 }
+
+/** Whether a newer token of this session was used (rotated) after `stored` was: proof the browser got it. */
+const usedSinceRotation = (stored) =>
+  RefreshToken.exists({ family: stored.family, _id: { $ne: stored._id }, revokedAt: { $gt: stored.revokedAt }, replacedBy: { $ne: null } });
 
 /** Atomically counts one grace use; false once the token has used up its allowance. */
 async function claimGraceUse(stored) {
@@ -117,16 +131,16 @@ export async function refresh(rawToken, meta) {
     lostRace = true;
   }
 
-  // A request that lost the rotation race arrived together with the winner (tabs restoring at
-  // once), not as a later replay, so it does not use up the grace allowance.
+  // A request that lost the rotation race (tabs restoring at once) doesn't use up the grace allowance.
+  const sinceRotation = Date.now() - stored.revokedAt.getTime();
   const withinGrace =
     stored.replacedBy &&
-    Date.now() - stored.revokedAt.getTime() < ROTATION_GRACE_MS &&
+    sinceRotation < LOST_RESPONSE_GRACE_MS &&
+    (sinceRotation < ROTATION_GRACE_MS || !(await usedSinceRotation(stored))) &&
     (await sameClientAsRotation(stored, meta)) &&
     (lostRace || (await claimGraceUse(stored)));
   if (withinGrace) {
-    // Another tab refreshed first, or the new cookie never reached the browser.
-    // Issue a fresh token in the same family instead of treating it as theft.
+    // Another tab refreshed first, or the new cookie was lost: issue a fresh token, not a theft.
     const issued = await issueInActiveFamily(stored, user, meta, startedAt);
     if (issued) return issued;
   }
@@ -141,8 +155,7 @@ const sessionResult = (user, family, refreshToken) => ({ user: user.toJSON(), ac
 
 /**
  * Replaces `stored` with a new token; null if another request rotated or revoked it first.
- * The successor is saved before the old token is revoked, so a racing tab always finds it
- * and a racing sign-out or password change still covers it.
+ * The new token is saved before the old is revoked, so racing tabs and sign-outs always see it.
  */
 async function rotate(stored, user, meta, startedAt) {
   const refreshToken = signRefreshToken(user._id, stored.family);
@@ -156,11 +169,14 @@ async function rotate(stored, user, meta, startedAt) {
   return null;
 }
 
-/** Issues a grace token, kept only if the family still has another live token (no sign-out raced it). */
+/**
+ * Issues a grace token, kept only if the family still has a live non-grace token (no sign-out raced it).
+ * Saved before the check, so a sign-out landing in between still revokes it.
+ */
 async function issueInActiveFamily(stored, user, meta, startedAt) {
   const refreshToken = signRefreshToken(user._id, stored.family);
-  const issued = await saveSession(user, meta, stored.family, refreshToken, startedAt);
-  if (await RefreshToken.exists({ family: stored.family, revokedAt: null, _id: { $ne: issued._id } })) {
+  const issued = await saveSession(user, meta, stored.family, refreshToken, startedAt, { viaGrace: true });
+  if (await RefreshToken.exists({ family: stored.family, revokedAt: null, viaGrace: { $ne: true }, _id: { $ne: issued._id } })) {
     return sessionResult(user, stored.family, refreshToken);
   }
   await RefreshToken.deleteOne({ _id: issued._id });

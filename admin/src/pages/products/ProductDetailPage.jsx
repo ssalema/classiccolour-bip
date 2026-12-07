@@ -11,6 +11,7 @@ import {
 import { productApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
+import { PageError } from '../../components/common/PageError';
 import { StatCard, StatGrid } from '../../components/common/StatCard';
 import { StockChip } from '../../components/common/StatusChip';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
@@ -192,7 +193,17 @@ export default function ProductDetailPage() {
 
   if (isLoading) return <DetailPageSkeleton />;
   if (error || !product) {
-    return <ErrorState title="Could not load this product" message={getErrorMessage(error, 'Product not found')} onRetry={refetch} />;
+    return (
+      <PageError
+        title="Product"
+        breadcrumbs={[{ label: 'Products & Stock', to: ROUTES.PRODUCTS }]}
+        error={error}
+        fallbackMessage="Product not found"
+        onRetry={refetch}
+        backTo={ROUTES.PRODUCTS}
+        backLabel="Back to products"
+      />
+    );
   }
 
   const canManage = can(P.PRODUCTS_MANAGE);
@@ -212,11 +223,11 @@ export default function ProductDetailPage() {
         }
         actions={
           <>
-            {can(P.STOCK_ADJUST) && (
-              <Button variant="contained" color="secondary" startIcon={<SlidersHorizontal size={18} />} onClick={() => setAdjustOpen(true)}>Adjust stock</Button>
-            )}
-            {canManage && <Button variant="outlined" startIcon={<Pencil size={18} />} onClick={() => setEditOpen(true)}>Edit</Button>}
             {canManage && <Button variant="outlined" color="error" startIcon={<Trash2 size={18} />} onClick={() => setDeleteOpen(true)}>Delete</Button>}
+            {canManage && <Button variant="outlined" startIcon={<Pencil size={18} />} onClick={() => setEditOpen(true)}>Edit</Button>}
+            {can(P.STOCK_ADJUST) && (
+              <Button variant="contained" startIcon={<SlidersHorizontal size={18} />} onClick={() => setAdjustOpen(true)}>Adjust stock</Button>
+            )}
           </>
         }
       />

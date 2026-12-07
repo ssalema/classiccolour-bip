@@ -12,8 +12,7 @@ export function ProtectedRoute() {
   const { status, user, restoreSession, sessionError, retrying } = useAuth();
   const location = useLocation();
 
-  // A reload in a signed-in tab renders the page at once (cached data, requests queued behind
-  // the session refresh); a rejected refresh then redirects to the login page as usual.
+  // On reload a signed-in tab renders at once from cache; a failed refresh then redirects to login.
   if (status === 'loading' && !user) return <AppShellSkeleton />;
   if (status === 'unreachable') return <ConnectionError error={sessionError} onRetry={restoreSession} retrying={retrying} />;
   if (status === 'guest') return <Navigate to={ROUTES.LOGIN} replace state={{ from: location }} />;

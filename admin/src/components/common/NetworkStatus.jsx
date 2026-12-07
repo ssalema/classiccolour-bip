@@ -3,29 +3,37 @@ import { useIsFetching, useIsMutating } from '@tanstack/react-query';
 import { Box, CircularProgress } from '@mui/material';
 import { useSnackbar } from 'notistack';
 import { useOnline } from '../../hooks/useOnline';
+import { checkConnection, classifyConnection, isSlowConnection } from '../../api/connection';
 
 /** Requests still running after this long get a visible "slow connection" notice. */
 const SLOW_AFTER_MS = 8000;
+/** The connection is checked this long before the notice, so it can already say what is slow. */
+const CHECK_AHEAD_MS = 3000;
 /** How long the "back online" confirmation stays up. */
 const BACK_ONLINE_MS = 3000;
+
+/** A spinner in place of the info icon: these notices mean "still working", not "done". */
+const stillWorking = (text) => ({
+  variant: 'info',
+  hideIconVariant: true,
+  message: (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      <CircularProgress size={18} color="inherit" sx={{ flexShrink: 0 }} />
+      {text}
+    </Box>
+  ),
+});
 
 const NOTICES = {
   offline: {
     variant: 'warning',
     message: "You're offline. Check your Wi-Fi or mobile data. Changes can't be saved until you're back online.",
   },
-  slow: {
-    variant: 'info',
-    // A spinner in place of the info icon: this notice means "still working", not "done".
-    hideIconVariant: true,
-    message: (
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-        <CircularProgress size={18} color="inherit" sx={{ flexShrink: 0 }} />
-        {/* Can't tell a slow link from a slow (e.g. waking) server here, so don't blame the internet. */}
-        This is taking longer than usual. Still working…
-      </Box>
-    ),
-  },
+  // Until the connection check says which side is slow, blame neither.
+  slow: stillWorking('This is taking longer than usual. Still working…'),
+  slowInternet: stillWorking('Your internet connection is slow. Still working…'),
+  noInternet: stillWorking("Can't reach the internet right now. Check your Wi-Fi or mobile data. Still trying…"),
+  slowServer: stillWorking('Your internet is working, but the server is slow to respond. Still working…'),
   back: {
     variant: 'success',
     message: "You're back online.",
@@ -41,16 +49,37 @@ export function NetworkStatus() {
   const busy = useIsFetching() + useIsMutating() > 0;
   const online = useOnline();
   const [slow, setSlow] = useState(false);
+  // What the connection check blamed: slowInternet | noInternet | slowServer | null (not known).
+  const [cause, setCause] = useState(null);
   const [back, setBack] = useState(false);
   const wasOffline = useRef(!online);
 
   useEffect(() => {
     if (!busy) {
       setSlow(false);
+      setCause(null);
       return undefined;
     }
+    let active = true;
+    const check = setTimeout(() => {
+      // Known already from recent requests: no need to wait for the check.
+      if (isSlowConnection()) setCause('slowInternet');
+      checkConnection()
+        .then((state) => {
+          if (!active) return;
+          const issue = classifyConnection(state);
+          if (issue === 'slow') setCause('slowInternet');
+          else if (issue === 'noInternet') setCause('noInternet');
+          else if (issue === 'server' || issue === 'serverSlow') setCause('slowServer');
+        })
+        .catch(() => {});
+    }, SLOW_AFTER_MS - CHECK_AHEAD_MS);
     const timer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(check);
+      clearTimeout(timer);
+    };
   }, [busy]);
 
   useEffect(() => {
@@ -66,7 +95,7 @@ export function NetworkStatus() {
     return () => clearTimeout(timer);
   }, [online]);
 
-  const kind = !online ? 'offline' : slow ? 'slow' : back ? 'back' : null;
+  const kind = !online ? 'offline' : slow ? (cause ?? 'slow') : back ? 'back' : null;
 
   useEffect(() => {
     if (!kind) return undefined;

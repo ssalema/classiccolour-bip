@@ -43,8 +43,12 @@ const queryClient = new QueryClient({
       retry: (count, error) => {
         const status = error?.response?.status;
         if (status && status >= 400 && status < 500) return false;
-        // A timeout already waited 30s, so retry it only once.
-        if (error?.code === 'ECONNABORTED') return count < 1;
+        // No internet: retrying only delays the message. Queries refetch by themselves once back online.
+        if (['offline', 'noInternet'].includes(error?.networkIssue)) return false;
+        if (error?.code === 'ECONNABORTED') {
+          // A timeout already waited 30s; only a slow (waking) server gets one more try.
+          return error.networkIssue === 'serverSlow' && count < 1;
+        }
         return count < 2;
       },
     },

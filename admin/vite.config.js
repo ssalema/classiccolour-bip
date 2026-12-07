@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
-/** Public URL for link previews. A localhost URL is useless to WhatsApp & co., so it's ignored in production builds. */
+/** Public URL for link previews; localhost is ignored in production builds. */
 const resolveSiteUrl = (siteUrl, isBuild) =>
   siteUrl && !(isBuild && /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(siteUrl)) ? siteUrl : '';
 
@@ -106,9 +106,9 @@ export default defineConfig(({ command, mode }) => {
       absoluteSocialUrls(resolveSiteUrl(env.VITE_SITE_URL, command === 'build')),
       contentSecurityPolicy(env.VITE_API_URL),
       preloadFonts(),
-    ].filter(Boolean),
+    ],
     define: {
-      // Identifies this build; data cached in the browser by an older build is discarded (api/queryPersistence.js).
+      // Build id: browser cache from an older build is discarded (api/queryPersistence.js).
       __APP_BUILD__: JSON.stringify(String(Date.now())),
     },
     // Pre-bundle lazy deps so dev doesn't force-reload the page on first use.
@@ -144,8 +144,7 @@ export default defineConfig(({ command, mode }) => {
             if (!id.includes('node_modules')) return undefined;
             // Small shared libs; without this they'd land in a lazy chunk and be fetched with it.
             if (/node_modules[\\/](dayjs|@babel[\\/]runtime|react-transition-group|dom-helpers)[\\/]/.test(id)) return 'mui';
-            // Only MUI's styling core is shared; components stay in the page chunks that use them.
-            // Don't add a manual chunk for @mui/x-date-pickers: it would pull shared MUI deps in eagerly.
+            // Only MUI's styling core is shared. No manual chunk for @mui/x-date-pickers: it loads MUI deps eagerly.
             if (
               id.includes('@emotion') ||
               /@mui[\\/](system|styled-engine|utils|private-theming|core-downloads-tracker)[\\/]/.test(id) ||

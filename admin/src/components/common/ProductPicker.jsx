@@ -8,9 +8,8 @@ import { formatCurrency, formatNumber } from '../../utils/format';
 import { StockChip } from './StatusChip';
 
 /**
- * Searchable product picker for bill and purchase rows.
- * value: the selected product object ({ _id, name, unit, stock, sellingPrice, purchasePrice }) or null.
- * `freeSolo` lets the bill editor type any description (e.g. "Royal White 8742"): onInputChange gets the text.
+ * Searchable product picker for bill and purchase rows. `value` is a product object or null.
+ * `freeSolo` lets the bill editor type any description; onInputChange gets the text.
  */
 export function ProductPicker({ value, onChange, onInputChange, inputValue, label = 'Product', error, helperText, freeSolo = false, priceField = 'sellingPrice', size = 'small', autoFocus, sx }) {
   const [text, setText] = useState('');

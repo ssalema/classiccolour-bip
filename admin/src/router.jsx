@@ -1,14 +1,15 @@
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, useParams } from 'react-router';
-import { AppLayout } from './components/layout/AppLayout';
 import { GuestRoute, HomeRedirect, ProtectedRoute, RequirePermission } from './components/guards/RouteGuards';
 import { RouteError } from './components/common/RouteError';
 import {
-  DashboardSkeleton, DetailPageSkeleton, EditorPageSkeleton, ListPageSkeleton, LoginSkeleton,
+  AppShellSkeleton, DashboardSkeleton, DetailPageSkeleton, EditorPageSkeleton, ListPageSkeleton, LoginSkeleton,
   SettingsPageSkeleton, SimplePageSkeleton,
 } from './components/common/Skeletons';
 import { P } from './config/permissions';
-import { pages, preloadRoute } from './routePages';
+import { loadAppLayout, pages, preloadRoute } from './routePages';
+
+const AppLayout = lazy(loadAppLayout);
 
 const LoginPage = lazy(pages.login);
 const BillingDashboardPage = lazy(pages.billingDashboard);
@@ -58,7 +59,11 @@ export const router = createBrowserRouter([
     errorElement: <RouteError />,
     children: [
       {
-        element: <AppLayout />,
+        element: (
+          <Suspense fallback={<AppShellSkeleton />}>
+            <AppLayout />
+          </Suspense>
+        ),
         children: [
           {
             // Pathless error boundary keeps the sidebar and top bar usable.

@@ -2,14 +2,13 @@ import { useRef } from 'react';
 import { useSnackbar } from 'notistack';
 import { Box, CircularProgress, IconButton, Tooltip, Typography } from '@mui/material';
 import { ArrowLeftRight, Image as ImageIcon, Trash2 } from 'lucide-react';
-import { radius } from '../../theme/theme';
+import { iconStroke, radius } from '../../theme/theme';
 
 const TWO_MB = 2 * 1024 * 1024;
 
 /**
- * Click-to-choose image box with a preview. Hovering (or, on touch screens, always) shows a small
- * toolbar to replace or remove the image. The file is checked here, then handed to `onPick(file)`;
- * saving is the parent's job. `progress` (0–100, or null) dims the box while an upload runs.
+ * Click-to-choose image box with preview. Validates the file, then calls `onPick(file)`; the parent saves it.
+ * `progress` (0–100 or null) dims the box during upload.
  */
 export function ImagePickerBox({
   src,
@@ -89,7 +88,7 @@ export function ImagePickerBox({
         />
       ) : (
         <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 0.75, color: 'text.secondary', pb: 3 }}>
-          <ImageIcon size={26} strokeWidth={1.6} />
+          <ImageIcon size={26} strokeWidth={iconStroke.badge} />
           <Typography variant="caption">{emptyText}</Typography>
         </Box>
       )}

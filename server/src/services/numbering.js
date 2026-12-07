@@ -3,13 +3,18 @@ import { escapeRegex } from '../utils/query.js';
 import { financialYear } from '../utils/timezone.js';
 
 /**
- * Sequential document numbers per financial year, e.g. "CC/26-27/0001".
- * The counter is incremented inside the caller's transaction, so a failed save never leaves a gap
- * and two concurrent saves can never share a number (the second retries on the write conflict).
+ * Sequential numbers per financial year, e.g. "CC/26-27/0001". The counter moves inside the
+ * caller's transaction, so a failed save leaves no gap and two saves never share a number.
  */
 const counterKey = (prefix, fyLabel) => `seq:${prefix}:${fyLabel}`;
 
-export const formatNumber = (prefix, fyLabel, seq, digits) => `${prefix}/${fyLabel}/${String(seq).padStart(digits, '0')}`;
+const formatNumber = (prefix, fyLabel, seq, digits) => `${prefix}/${fyLabel}/${String(seq).padStart(digits, '0')}`;
+
+/** The sequence part of a formatted number: 12 for "CC/26-27/0012"; null if it has none. */
+export function sequenceOf(number) {
+  const digits = /\/(\d+)$/.exec(String(number ?? ''))?.[1];
+  return digits ? Number(digits) : null;
+}
 
 export function numberContext({ prefix, digits, fyStartMonth }, date) {
   const fy = financialYear(date, fyStartMonth);

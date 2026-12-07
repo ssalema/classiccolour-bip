@@ -1,6 +1,6 @@
 import { Box, Card, Skeleton, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import { radius } from '../../theme/theme';
+import { iconStroke, radius } from '../../theme/theme';
 
 /** KPI tile: label, value, optional helper text and icon badge (`tone` sets its colour). */
 export function StatCard({ label, value, helper, icon: Icon, tone = 'primary', loading = false }) {
@@ -37,7 +37,7 @@ export function StatCard({ label, value, helper, icon: Icon, tone = 'primary', l
               bgcolor: alpha(t.palette[tone].main, 0.1),
             })}
           >
-            <Icon size={22} strokeWidth={1.75} />
+            <Icon size={22} strokeWidth={iconStroke.badge} />
           </Box>
         )}
       </Box>

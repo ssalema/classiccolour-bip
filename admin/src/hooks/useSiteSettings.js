@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { settingsApi } from '../api/services';
 import { queryKeys } from '../api/queryKeys';
 
-export const DEFAULT_SITE_NAME = 'Classic Colour';
+const DEFAULT_SITE_NAME = 'Classic Colour';
 
 const EMPTY = {
   siteName: '',

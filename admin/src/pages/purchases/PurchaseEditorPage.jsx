@@ -1,29 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
-  Alert, Autocomplete, Box, Button, Card, CircularProgress, Divider, IconButton, InputAdornment, MenuItem, TextField, Tooltip, Typography,
+  Alert, Autocomplete, Box, Button, Card, Divider, IconButton, InputAdornment, MenuItem, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { ArrowLeft, Building2, Info, Plus, Save, Trash2 } from 'lucide-react';
+import { Building2, Info, Plus, Trash2 } from 'lucide-react';
 import { companyApi, purchaseApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
+import { PageError } from '../../components/common/PageError';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { LocalizedDatePicker } from '../../components/common/LocalizedDatePicker';
 import { ProductPicker } from '../../components/common/ProductPicker';
 import { UnsavedChangesDialog } from '../../components/common/UnsavedChangesDialog';
+import { FormActionBar, preventEnterSubmit } from '../../components/common/FormActionBar';
 import { EditorPageSkeleton } from '../../components/common/Skeletons';
-import { ErrorState } from '../../components/common/TableStates';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { useDebounce } from '../../hooks/useDebounce';
 import { PAYMENT_MODES, PAYMENT_MODE_LABELS, ROUTES } from '../../config/constants';
 import { cardPadding, radius } from '../../theme/theme';
 import { appTime, now } from '../../utils/appTime';
 import { formatCurrency, formatNumber, roundMoney } from '../../utils/format';
-import { applyServerErrors, getErrorMessage } from '../../utils/errors';
+import { applyServerErrors } from '../../utils/errors';
 import { newRequestId } from '../../utils/requestId';
 import { CompanyFormDialog } from '../companies/CompanyFormDialog';
 
@@ -237,7 +238,7 @@ function Editor({ purchase }) {
   const submit = handleSubmit((v) => {
     const rows = v.items.map((i) => ({ ...(i._id ? { _id: i._id } : {}), product: i.product._id, qty: round3(i.qty), rate: roundMoney(i.rate) }));
     const body = isEdit
-      ? { invoiceNo: v.invoiceNo, date: toIsoDate(v.date), items: rows, notes: v.notes, updatedAt: purchase.updatedAt }
+      ? { invoiceNo: v.invoiceNo, date: toIsoDate(v.date), items: rows, notes: v.notes, updatedAt: purchase.updatedAt, requestId: requestId.current }
       : {
           company: v.company._id,
           invoiceNo: v.invoiceNo,
@@ -253,19 +254,11 @@ function Editor({ purchase }) {
   const back = isEdit ? ROUTES.purchaseDetail(purchase._id) : ROUTES.PURCHASES;
 
   return (
-    <Box component="form" noValidate onSubmit={submit}>
+    <Box component="form" noValidate onSubmit={submit} onKeyDown={preventEnterSubmit}>
       <PageHeader
         breadcrumbs={[{ label: 'Purchases', to: ROUTES.PURCHASES }, ...(isEdit ? [{ label: purchase.purchaseNo, to: back }] : []), { label: isEdit ? 'Edit' : 'New purchase' }]}
         title={isEdit ? `Edit ${purchase.purchaseNo}` : 'New purchase'}
         subtitle={isEdit ? purchase.companyName : 'Record stock received from a supplier.'}
-        actions={
-          <>
-            <Button component={RouterLink} to={back} variant="outlined" startIcon={<ArrowLeft size={18} />}>Back</Button>
-            <Button type="submit" variant="contained" disabled={isSubmitting} startIcon={isSubmitting ? <CircularProgress size={16} color="inherit" /> : <Save size={18} />}>
-              {isEdit ? 'Save changes' : 'Save purchase'}
-            </Button>
-          </>
-        }
       />
 
       <Box sx={{ display: 'grid', gap: { xs: 2, sm: 2.5 }, gridTemplateColumns: { xs: 'minmax(0,1fr)', lg: 'minmax(0, 8fr) minmax(0, 3.5fr)' }, alignItems: 'start' }}>
@@ -413,6 +406,12 @@ function Editor({ purchase }) {
         onClose={() => setCompanyDialog(false)}
         onSaved={(c) => c?._id && setValue('company', { _id: c._id, name: c.name }, { shouldDirty: true, shouldValidate: true })}
       />
+      <FormActionBar
+        message={<>Total <Box component="strong" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(total)}</Box></>}
+        saveLabel={isEdit ? 'Save changes' : 'Save purchase'}
+        saving={isSubmitting}
+        cancelTo={back}
+      />
       <UnsavedChangesDialog when={isDirty && !savedId} />
     </Box>
   );
@@ -430,6 +429,8 @@ export default function PurchaseEditorPage() {
 
   if (!id) return <Editor />;
   if (isLoading) return <EditorPageSkeleton />;
-  if (error) return <Card><ErrorState message={getErrorMessage(error)} onRetry={refetch} /></Card>;
+  if (error) {
+    return <PageError title="Edit purchase" breadcrumbs={[{ label: 'Purchases', to: ROUTES.PURCHASES }]} error={error} onRetry={refetch} backTo={ROUTES.PURCHASES} backLabel="Back to purchases" />;
+  }
   return <Editor purchase={data} />;
 }

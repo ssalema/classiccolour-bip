@@ -1,14 +1,6 @@
 /**
- * Verifies (and with --fix, repairs) every running total against the records it is derived from:
- *   customers: bill count, billed, paid, outstanding  ← active bills
- *              advance balance                       ← ledger (deposits − applied − refunds)
- *   companies: purchase count, purchased, paid, outstanding ← active purchases
- *   products:  stock                                 ← stock movements
- *
- *   npm run db:rebuild          report differences only
- *   npm run db:rebuild -- --fix write the recomputed values
- *
- * Run it with the app stopped (or quiet) when fixing, so no sale lands mid-rebuild.
+ * Usage: npm run db:rebuild [-- --fix]  (stop the app before using --fix)
+ * Checks customer, company and stock totals against their source records; --fix writes them.
  */
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
 import { Bill } from '../models/Bill.js';

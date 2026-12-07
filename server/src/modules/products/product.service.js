@@ -9,10 +9,10 @@ import { ApiError } from '../../utils/ApiError.js';
 import { roundQty } from '../../utils/money.js';
 import { buildPaginationMeta, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
 import { assertStorageEnabled, destroyImage, uploadImage } from '../../utils/cloudinaryAssets.js';
-import { runInTransaction, isDuplicateKey } from '../../services/transaction.js';
+import { runInTransaction, runOnceInTransaction, isDuplicateKey } from '../../services/transaction.js';
 import { applyStockChanges, assertQtyFitsUnit, formatQty } from '../../services/inventory.js';
 import { audit, createdByFields } from '../../services/audit.js';
-import { invalidateCache } from '../../services/cache.js';
+import { cached, invalidateCache, TAGS } from '../../services/cache.js';
 
 const LIST_FIELDS = 'name unit stock stockLevel lowStockThreshold purchasePrice sellingPrice image isActive lastPurchaseAt createdAt updatedAt';
 
@@ -35,10 +35,20 @@ export async function listProducts({ page, limit, search, sort, order, stock, un
     ? finder.collation({ locale: 'en', strength: 2 }).sort({ name: order === 'asc' ? 1 : -1, _id: 1 })
     : finder.sort(sortSpec(sort, order));
 
-  const [rows, total, counts] = await Promise.all([
+  const [rows, total, summary] = await Promise.all([
     finder.skip((page - 1) * limit).limit(limit).select(LIST_FIELDS).lean(),
     Product.countDocuments(query),
-    Product.aggregate([
+    stockTotals(),
+  ]);
+  const meta = buildPaginationMeta({ page, limit, total });
+  meta.summary = summary;
+  return { data: rows, meta };
+}
+
+/** Counts and stock value of active products; cached until stock, prices or the catalogue change. */
+function stockTotals() {
+  return cached('products:totals', async () => {
+    const [c = {}] = await Product.aggregate([
       { $match: { isActive: true } },
       {
         $group: {
@@ -49,12 +59,9 @@ export async function listProducts({ page, limit, search, sort, order, stock, un
           stockValue: { $sum: { $multiply: [{ $max: ['$stock', 0] }, '$purchasePrice'] } },
         },
       },
-    ]),
-  ]);
-  const meta = buildPaginationMeta({ page, limit, total });
-  const c = counts[0] ?? {};
-  meta.summary = { active: c.total ?? 0, low: c.low ?? 0, out: c.out ?? 0, stockValue: Math.round((c.stockValue ?? 0) * 100) / 100 };
-  return { data: rows, meta };
+    ]);
+    return { active: c.total ?? 0, low: c.low ?? 0, out: c.out ?? 0, stockValue: Math.round((c.stockValue ?? 0) * 100) / 100 };
+  }, [TAGS.STOCK]);
 }
 
 /** Product picker for bills and purchases. */
@@ -102,7 +109,7 @@ export async function createProduct({ openingStock, ...body }, ctx) {
       await audit(ctx, { action: 'product.create', entity: 'Product', entityId: doc._id, label: doc.name, summary: openingStock ? `Opening stock ${formatQty(openingStock, doc.unit)}` : '' }, session);
       return doc._id;
     });
-    invalidateCache();
+    invalidateCache(TAGS.STOCK);
     return getProduct(product);
   } catch (err) {
     if (isDuplicateKey(err, 'name')) throw nameTaken();
@@ -111,8 +118,8 @@ export async function createProduct({ openingStock, ...body }, ctx) {
 }
 
 /**
- * Edits catalogue fields. Stock is not touched; the stock level is recomputed in the same
- * pipeline update from the live stock, so a sale saved at the same moment cannot be overwritten.
+ * Edits catalogue fields, never stock. Stock level is recomputed from live stock in the same update,
+ * so a sale saved at the same moment is not overwritten.
  */
 export async function updateProduct(id, body, ctx) {
   const current = await Product.findById(id).lean();
@@ -157,29 +164,30 @@ export async function updateProduct(id, body, ctx) {
     if (isDuplicateKey(err, 'name')) throw nameTaken();
     throw err;
   }
-  invalidateCache();
+  invalidateCache(TAGS.STOCK);
   return { product: await getProduct(id), changed: true };
 }
 
-/**
- * Deletes a product that was never used on a bill or purchase. Anything with history is
- * deactivated instead, so old documents keep their links.
- */
+/** Deletes a product never used on a bill or purchase. Used products must be deactivated instead. */
 export async function deleteProduct(id, ctx) {
   const product = await Product.findById(id).lean();
   if (!product) throw ApiError.notFound('Product not found');
-  const [onBill, onPurchase] = await Promise.all([Bill.exists({ 'items.product': id }), Purchase.exists({ 'items.product': id })]);
-  if (onBill || onPurchase) {
-    throw ApiError.conflict('This product is used on bills or purchases, so it cannot be deleted. Mark it inactive instead.');
-  }
   await runInTransaction(async (session) => {
-    await Product.deleteOne({ _id: id }, { session });
+    // Checked inside the transaction so a bill or purchase saved meanwhile conflicts and the retry refuses.
+    // Sequential: one transaction session cannot run two operations at once.
+    const onBill = await Bill.exists({ 'items.product': id }).session(session);
+    const onPurchase = !onBill && (await Purchase.exists({ 'items.product': id }).session(session));
+    if (onBill || onPurchase) {
+      throw ApiError.conflict('This product is used on bills or purchases, so it cannot be deleted. Mark it inactive instead.');
+    }
+    const { deletedCount } = await Product.deleteOne({ _id: id }, { session });
+    if (!deletedCount) throw ApiError.notFound('Product not found');
     await StockMovement.deleteMany({ product: id }, { session });
     await PriceHistory.deleteMany({ product: id }, { session });
     await audit(ctx, { action: 'product.delete', entity: 'Product', entityId: id, label: product.name }, session);
   });
   await destroyImage(product.image?.publicId);
-  invalidateCache();
+  invalidateCache(TAGS.STOCK);
   return product;
 }
 
@@ -201,6 +209,7 @@ export async function uploadProductImage(id, file, ctx) {
     throw ApiError.notFound('Product not found');
   }
   await destroyImage(before.image?.publicId);
+  invalidateCache(TAGS.STOCK);
   await audit(ctx, { action: 'product.image', entity: 'Product', entityId: id, label: before.name, summary: 'Image updated' });
   return getProduct(id);
 }
@@ -209,13 +218,20 @@ export async function removeProductImage(id, ctx) {
   const before = await Product.findOneAndUpdate({ _id: id }, { $set: { image: { url: '', publicId: '' } } }, { returnDocument: 'before' }).lean();
   if (!before) throw ApiError.notFound('Product not found');
   await destroyImage(before.image?.publicId);
+  invalidateCache(TAGS.STOCK);
   await audit(ctx, { action: 'product.image', entity: 'Product', entityId: id, label: before.name, summary: 'Image removed' });
   return getProduct(id);
 }
 
-/** Manual stock correction (damage, count difference, opening balance fix). Always needs a reason. */
-export async function adjustStock(id, { mode, qty, reason }, ctx) {
-  const result = await runInTransaction(async (session) => {
+const adjustmentRecorded = async (requestId) => Boolean(requestId && (await StockMovement.exists({ requestId })));
+
+/**
+ * Manual stock correction (damage, count difference, opening balance fix). Always needs a reason.
+ * `requestId` stops a retried request from applying the quantity twice.
+ */
+export async function adjustStock(id, { mode, qty, reason, requestId }, ctx) {
+  if (await adjustmentRecorded(requestId)) return { product: await getProduct(id), duplicate: true };
+  const { duplicate, result } = await runOnceInTransaction(requestId, adjustmentRecorded, async (session) => {
     const product = await Product.findById(id).select('name unit stock').session(session).lean();
     if (!product) throw ApiError.notFound('Product not found');
     assertQtyFitsUnit(qty, product.unit, 'Quantity');
@@ -227,7 +243,7 @@ export async function adjustStock(id, { mode, qty, reason }, ctx) {
 
     const updated = await applyStockChanges(
       [{ product: id, qty: delta }],
-      { type: 'adjustment', note: reason, ctx },
+      { type: 'adjustment', note: reason, ctx, requestId },
       session,
     );
     const after = updated.get(String(id));
@@ -240,7 +256,8 @@ export async function adjustStock(id, { mode, qty, reason }, ctx) {
     }, session);
     return { delta };
   });
-  invalidateCache();
+  if (duplicate) return { product: await getProduct(id), duplicate: true };
+  invalidateCache(TAGS.STOCK);
   return { product: await getProduct(id), ...result };
 }
 

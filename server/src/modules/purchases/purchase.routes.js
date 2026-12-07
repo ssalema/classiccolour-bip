@@ -60,8 +60,8 @@ router.put(
   canManage,
   validate({ params: idParamSchema, body: updatePurchaseSchema }),
   asyncHandler(async (req, res) => {
-    const { purchase, changed } = await service.updatePurchase(req.params.id, req.body, actorContext(req));
-    sendSuccess(res, { message: changed ? `Purchase ${purchase.purchaseNo} updated` : 'No changes to save', data: purchase });
+    const { purchase, changed, replayed } = await service.updatePurchase(req.params.id, req.body, actorContext(req));
+    sendSuccess(res, { message: changed || replayed ? `Purchase ${purchase.purchaseNo} updated` : 'No changes to save', data: purchase });
   }),
 );
 

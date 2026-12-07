@@ -1,0 +1,12 @@
+/*
+ * Tiny ₹-only subset so money amounts don't download Inter's 85 KB latin-ext file.
+ * Must load after the @fontsource import (last matching face wins). Rebuild it if Inter is upgraded.
+ */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/fonts/inter-rupee-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+20B9;
+}

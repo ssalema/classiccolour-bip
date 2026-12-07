@@ -17,11 +17,14 @@ const stockMovementSchema = new mongoose.Schema(
     note: { type: String, trim: true, maxlength: 300, default: '' },
     by: { type: ObjectId, ref: 'User', default: null },
     byName: { type: String, default: '' },
+    // Idempotency key of a manual adjustment: a retried request adjusts stock once.
+    requestId: { type: String, select: false },
   },
   { timestamps: { createdAt: true, updatedAt: false }, versionKey: false },
 );
 
 stockMovementSchema.index({ product: 1, createdAt: -1, _id: -1 });
 stockMovementSchema.index({ 'ref.id': 1 });
+stockMovementSchema.index({ requestId: 1 }, { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } });
 
 export const StockMovement = mongoose.model('StockMovement', stockMovementSchema);

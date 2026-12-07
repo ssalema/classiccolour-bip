@@ -1,13 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { TableRow } from '@mui/material';
 
-/** How long the pointer must rest on a row before `onIntent` fires, so sweeping across a table doesn't. */
+/** Hover delay before `onIntent`, so sweeping the mouse across a table doesn't fire it. */
 const INTENT_DELAY_MS = 150;
 
-/**
- * Table row opened by click or Enter/Space. Keys pressed on inner buttons are ignored.
- * `onIntent` (optional) runs when the pointer rests on the row or it gains focus, e.g. to prefetch.
- */
+/** Table row opened by click or Enter/Space. `onIntent` runs on hover/focus, e.g. to prefetch. */
 export function ClickableRow({ onOpen, onIntent, label, selected = false, children, sx }) {
   const timer = useRef(null);
   const cancelIntent = () => clearTimeout(timer.current);

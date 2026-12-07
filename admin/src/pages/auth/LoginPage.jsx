@@ -18,7 +18,7 @@ import { useSiteSettings } from '../../hooks/useSiteSettings';
 import { BrandLogo } from '../../components/common/BrandLogo';
 import { now } from '../../utils/appTime';
 import { getErrorMessage } from '../../utils/errors';
-import { brand, fullViewportHeight, onBrand, radius } from '../../theme/theme';
+import { brand, fullViewportHeight, iconStroke, onBrand, radius } from '../../theme/theme';
 
 const schema = z.object({
   email: z
@@ -91,7 +91,7 @@ function FeatureCarousel() {
                   placeItems: 'center',
                 }}
               >
-                <Icon size={24} strokeWidth={1.9} />
+                <Icon size={24} strokeWidth={iconStroke.badge} />
               </Box>
               <Box>
                 <Typography variant="h6" sx={{ color: onBrand.text, mb: 0.5 }}>

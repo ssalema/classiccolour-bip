@@ -5,8 +5,8 @@ import { Camera, Trash2 } from 'lucide-react';
 import { initials } from '../../utils/format';
 import { radius } from '../../theme/theme';
 
-export const AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
-export const AVATAR_MAX_SIZE = 2 * 1024 * 1024;
+const AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+const AVATAR_MAX_SIZE = 2 * 1024 * 1024;
 
 export const revokeAvatarPreview = (p) => p?.preview && URL.revokeObjectURL(p.preview);
 

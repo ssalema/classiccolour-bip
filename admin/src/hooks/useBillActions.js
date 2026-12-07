@@ -8,7 +8,7 @@ import { businessQuery, useBillBusiness } from '../components/bill/useBillBusine
 import { getErrorMessage } from '../utils/errors';
 
 /** A lazy code file that could not be downloaded, even after a retry. */
-export class ChunkLoadError extends Error {
+class ChunkLoadError extends Error {
   constructor(cause) {
     super("Couldn't load the PDF tools. Check your connection and try again; if it keeps failing, reload the page.", { cause });
     this.name = 'ChunkLoadError';
@@ -49,8 +49,8 @@ async function importWithRetry(load) {
 
 let documentModule = null;
 
-/** Loads the print/PDF code, jsPDF and html2canvas in parallel. A failure isn't cached, so the next call retries. */
-export function loadBillDocument() {
+/** Loads the print/PDF code in parallel. Failures aren't cached, so the next call retries. */
+function loadBillDocument() {
   documentModule ??= Promise.all([
     importWithRetry(() => import('../components/bill/billDocument')),
     importWithRetry(() => import('jspdf')),
@@ -67,7 +67,7 @@ export function loadBillDocument() {
   return documentModule;
 }
 
-export const preloadBillDocument = () => {
+const preloadBillDocument = () => {
   loadBillDocument().catch(() => {});
 };
 

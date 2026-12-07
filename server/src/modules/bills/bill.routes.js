@@ -145,8 +145,8 @@ router.put(
   requirePermission(P.BILLS_EDIT),
   validate({ params: billIdParam, body: updateBillSchema }),
   asyncHandler(async (req, res) => {
-    const { bill, changed, movedToAdvance } = await service.updateBill(req.params.id, req.body, actorContext(req));
-    let message = changed ? `Bill ${bill.billNo} updated` : `No changes to save in bill ${bill.billNo}`;
+    const { bill, changed, replayed, movedToAdvance } = await service.updateBill(req.params.id, req.body, actorContext(req));
+    let message = changed || replayed ? `Bill ${bill.billNo} updated` : `No changes to save in bill ${bill.billNo}`;
     if (movedToAdvance) message += `. ₹${movedToAdvance} was returned to the customer's advance.`;
     sendSuccess(res, { message, data: bill, meta: { changed, movedToAdvance: movedToAdvance ?? 0 } });
   }),

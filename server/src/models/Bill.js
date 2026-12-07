@@ -31,6 +31,8 @@ const billSchema = new mongoose.Schema(
     // Fixed for life: edits never renumber a bill and numbers are never reused.
     billNo: { type: String, required: true, trim: true, immutable: true },
     fy: { type: String, required: true, immutable: true },
+    // The number part of billNo (12 for "CC/26-27/0012"), indexed for digit search.
+    seq: { type: Number, immutable: true },
     date: { type: Date, required: true },
 
     customer: { type: ObjectId, ref: 'Customer', required: true, immutable: true },
@@ -77,6 +79,8 @@ const billSchema = new mongoose.Schema(
 );
 
 billSchema.index({ billNo: 1 }, { unique: true });
+// Search by the number's digits ("12" or "0012" finds .../0012).
+billSchema.index({ seq: 1 });
 billSchema.index({ requestId: 1 }, { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } });
 // _id is the tie-breaker of every listing sort, so it is part of each index.
 billSchema.index({ deletedAt: 1, date: -1, _id: -1 });

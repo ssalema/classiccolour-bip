@@ -13,6 +13,9 @@ const refreshTokenSchema = new mongoose.Schema(
     sessionStartedAt: { type: Date },
     // Times this revoked token was accepted in the rotation grace window (racing tabs).
     graceUses: { type: Number, default: 0 },
+    // Issued to a grace replay. Such tokens never count as proof that the session is still live,
+    // so two replays racing after a sign-out cannot vouch for each other.
+    viaGrace: { type: Boolean, default: false },
     userAgent: { type: String, maxlength: 300 },
     ip: { type: String, maxlength: 60 },
   },

@@ -7,19 +7,16 @@ import {
 } from '@mui/material';
 import { PAYMENT_MODES, PAYMENT_MODE_LABELS } from '../../config/constants';
 import { formatCurrency } from '../../utils/format';
+import { radius } from '../../theme/theme';
 import { applyServerErrors } from '../../utils/errors';
 import { newRequestId } from '../../utils/requestId';
 import { DialogCloseButton } from './DialogCloseButton';
 import { DialogFooter } from './DialogFooter';
 
 /**
- * Record money (bill payment, customer receipt, refund, supplier payment).
- * - `max`: refuse more than this (supplier payments, refunds). Omit to allow overpayment.
- * - `due`: amount shown as due and offered as the default.
- * - `toggle`: optional { name, label, help, default } boolean switch (e.g. "Use advance first").
- * - `withReference`: adds a reference field (cheque / UTR no.).
- * - `onSubmit(values)` must return a promise; the dialog closes when it resolves.
- * A fresh `requestId` per opening makes a double tap or retried request record the payment once.
+ * Records a payment, receipt or refund. `max` caps the amount (omit to allow overpayment).
+ * `onSubmit` must return a promise; the dialog closes when it resolves.
+ * A new `requestId` per opening stops a double tap or retry from recording the payment twice.
  */
 export function PaymentDialog({
   open,
@@ -89,7 +86,7 @@ export function PaymentDialog({
       <DialogCloseButton onClose={onClose} disabled={isSubmitting} />
       <DialogContent sx={{ display: 'grid', gap: 2, pt: '8px !important' }}>
         {due !== undefined && (
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', bgcolor: 'surface.muted', borderRadius: '8px', px: 2, py: 1.25 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', bgcolor: 'surface.muted', borderRadius: radius.md, px: 2, py: 1.25 }}>
             <Typography variant="body2" color="text.secondary">Amount due</Typography>
             <Typography variant="subtitle2">{formatCurrency(due)}</Typography>
           </Box>

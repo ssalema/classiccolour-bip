@@ -1,25 +1,28 @@
 import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Avatar, Box, Button, Card, Chip, Divider, Link, Skeleton, Tab, Tabs } from '@mui/material';
-import { ArrowLeft, Banknote, CircleDollarSign, HandCoins, Pencil, Plus, ShoppingCart, Trash2, Wallet } from 'lucide-react';
+import { Avatar, Box, Button, Card, Chip, Divider, Link, Tab, Tabs, Typography } from '@mui/material';
+import { Banknote, CircleDollarSign, HandCoins, Pencil, Plus, ShoppingCart, Trash2, Wallet } from 'lucide-react';
 import { companyApi, purchaseApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
+import { DetailPageSkeleton } from '../../components/common/Skeletons';
+import { PageError } from '../../components/common/PageError';
 import { PaginationBar } from '../../components/common/PaginationBar';
 import { StatCard } from '../../components/common/StatCard';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { PaymentDialog } from '../../components/common/PaymentDialog';
-import { EmptyState, ErrorState } from '../../components/common/TableStates';
+import { EmptyState } from '../../components/common/TableStates';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { usePermission } from '../../hooks/usePermission';
 import { P } from '../../config/permissions';
 import { PAYMENT_MODE_LABELS, ROUTES } from '../../config/constants';
 import { cardPadding } from '../../theme/theme';
 import { EMPTY_VALUE, formatCurrency, formatDate, formatNumber, initials } from '../../utils/format';
-import { getErrorMessage } from '../../utils/errors';
 import { CompanyFormDialog } from './CompanyFormDialog';
-import { DataTable, Field, Money, useQueryParam } from '../customers/ui';
+import { DataTable, Money } from '../../components/common/DataTable';
+import { Field } from '../../components/common/DetailParts';
+import { useQueryParam } from '../../hooks/useUrlState';
 import { purchaseColumns } from '../purchases/purchaseColumns';
 
 function usePaged() {
@@ -73,7 +76,7 @@ function PaymentsTab({ companyId }) {
         <Link component={RouterLink} to={ROUTES.purchaseDetail(r.purchase)} sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{r.purchaseNo}</Link>
       ),
     },
-    { key: 'invoice', label: 'Invoice No', render: (r) => r.invoiceNo || EMPTY_VALUE, sx: { color: 'text.secondary' } },
+    { key: 'invoice', label: 'Invoice no.', render: (r) => r.invoiceNo || EMPTY_VALUE, sx: { color: 'text.secondary' } },
     { key: 'mode', label: 'Mode', render: (r) => PAYMENT_MODE_LABELS[r.mode] ?? r.mode },
     { key: 'ref', label: 'Reference', render: (r) => r.reference || EMPTY_VALUE, sx: { color: 'text.secondary' } },
     {
@@ -120,15 +123,9 @@ export default function CompanyDetailPage() {
   const remove = useApiMutation(() => companyApi.remove(id), { onSuccess: () => navigate(ROUTES.COMPANIES, { replace: true }) });
 
   if (error) {
-    return (
-      <Card>
-        <ErrorState message={getErrorMessage(error)} onRetry={error.response?.status === 404 ? undefined : refetch} />
-        <Box sx={{ textAlign: 'center', pb: 4 }}>
-          <Button component={RouterLink} to={ROUTES.COMPANIES} variant="outlined" startIcon={<ArrowLeft size={18} />}>Back to companies</Button>
-        </Box>
-      </Card>
-    );
+    return <PageError title="Company" breadcrumbs={[{ label: 'Companies', to: ROUTES.COMPANIES }]} error={error} onRetry={refetch} backTo={ROUTES.COMPANIES} backLabel="Back to companies" />;
   }
+  if (isLoading) return <DetailPageSkeleton />;
 
   const stats = company?.stats ?? {};
   const outstanding = stats.outstanding ?? 0;
@@ -138,13 +135,9 @@ export default function CompanyDetailPage() {
   return (
     <>
       <PageHeader
-        breadcrumbs={[{ label: 'Companies', to: ROUTES.COMPANIES }, { label: isLoading ? <Skeleton width={120} /> : company.name }]}
-        title={isLoading ? <Skeleton width={240} /> : company.name}
+        breadcrumbs={[{ label: 'Companies', to: ROUTES.COMPANIES }, { label: company.name }]}
         actions={
           <>
-            {canManage && (
-              <Button variant="outlined" startIcon={<Pencil size={18} />} disabled={!company} onClick={() => setDialog('edit')}>Edit</Button>
-            )}
             {canManage && (
               <Button
                 variant="outlined"
@@ -156,9 +149,12 @@ export default function CompanyDetailPage() {
                 Delete
               </Button>
             )}
+            {canManage && (
+              <Button variant="outlined" startIcon={<Pencil size={18} />} disabled={!company} onClick={() => setDialog('edit')}>Edit</Button>
+            )}
             {canPurchase && (
-              <Button variant="outlined" color="secondary" startIcon={<Banknote size={18} />} disabled={!company || outstanding <= 0} onClick={() => setDialog('pay')}>
-                Pay supplier
+              <Button variant="outlined" startIcon={<Banknote size={18} />} disabled={!company || outstanding <= 0} onClick={() => setDialog('pay')}>
+                Record payment
               </Button>
             )}
             {canPurchase && (
@@ -173,13 +169,14 @@ export default function CompanyDetailPage() {
       <Card sx={{ p: cardPadding, mb: 3 }}>
         <Box sx={{ display: 'flex', gap: { xs: 2, md: 3 }, flexWrap: 'wrap', alignItems: 'center' }}>
           <Avatar variant="rounded" sx={{ width: 52, height: 52, bgcolor: 'secondary.main', fontWeight: 700 }}>{initials(company?.name)}</Avatar>
+          <Typography variant="h6" component="h1" sx={{ fontWeight: 700, lineHeight: 1.25, minWidth: 0, overflowWrap: 'anywhere' }}>{company.name}</Typography>
           <Divider orientation="vertical" flexItem sx={{ display: { xs: 'none', md: 'block' } }} />
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', md: 'repeat(2, minmax(0, auto))' }, columnGap: { xs: 2.5, md: 5 }, rowGap: 2, flex: 1 }}>
             {[
               ['GSTIN', company?.gstin],
               ['Last purchase', company?.lastPurchaseAt && formatDate(company.lastPurchaseAt)],
             ].map(([label, value]) => (
-              <Field key={label} label={label}>{isLoading ? <Skeleton width={100} /> : value || EMPTY_VALUE}</Field>
+              <Field key={label} label={label}>{value || EMPTY_VALUE}</Field>
             ))}
           </Box>
         </Box>
@@ -191,10 +188,10 @@ export default function CompanyDetailPage() {
       </Card>
 
       <Box sx={{ display: 'grid', gap: { xs: 1.5, sm: 2 }, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, mb: 3 }}>
-        <StatCard label="Purchases" value={formatNumber(stats.purchaseCount)} icon={ShoppingCart} loading={isLoading} />
-        <StatCard label="Total purchased" value={formatCurrency(stats.totalPurchased)} icon={Wallet} tone="secondary" loading={isLoading} />
-        <StatCard label="Paid" value={formatCurrency(stats.totalPaid)} icon={CircleDollarSign} tone="success" loading={isLoading} />
-        <StatCard label="Outstanding" value={formatCurrency(outstanding)} icon={HandCoins} tone="error" loading={isLoading} helper={outstanding > 0 ? 'Still to pay' : 'Fully paid'} />
+        <StatCard label="Purchases" value={formatNumber(stats.purchaseCount)} icon={ShoppingCart} />
+        <StatCard label="Total purchased" value={formatCurrency(stats.totalPurchased)} icon={Wallet} tone="secondary" />
+        <StatCard label="Paid" value={formatCurrency(stats.totalPaid)} icon={CircleDollarSign} tone="success" />
+        <StatCard label="Due" value={formatCurrency(outstanding)} icon={HandCoins} tone="error" helper={outstanding > 0 ? 'Still to pay' : 'Fully paid'} />
       </Box>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }} indicatorColor="secondary">
@@ -208,7 +205,7 @@ export default function CompanyDetailPage() {
       <PaymentDialog
         open={dialog === 'pay'}
         onClose={() => setDialog(null)}
-        title="Pay supplier"
+        title="Record payment"
         subtitle={company?.name}
         due={outstanding}
         max={outstanding}

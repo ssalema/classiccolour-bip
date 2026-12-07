@@ -1,7 +1,4 @@
-/**
- * Printer with a sheet carrying a download arrow: one icon for the combined Download PDF / Print menu.
- * Same drawing as the challan app's icon; takes `size` like a lucide icon and uses the current colour.
- */
+/** Printer + download icon for the Download PDF / Print menu. Takes `size` like a lucide icon. */
 export function PrintPdfIcon({ size = 24, ...rest }) {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" {...rest}>

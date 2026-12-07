@@ -305,7 +305,7 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-/** Downloads (or, from an installed iOS app, shares) the PDF. Resolves to a pending action when another tap is needed. */
+/** Downloads the PDF (shares it in an installed iOS app). Returns a pending action if another tap is needed. */
 async function deliverPdf(pdf, filename, { preferShare = false } = {}) {
   const blob = pdf.output('blob');
   if (preferShare) {

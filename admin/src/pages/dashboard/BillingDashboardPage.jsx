@@ -75,10 +75,10 @@ export default function BillingDashboardPage() {
   const kpis = [
     { label: "Today's sales", value: formatCurrency(d?.today.sales), helper: `${formatCurrency(d?.today.collected)} collected · ${formatNumber(d?.today.bills)} bills`, icon: Receipt },
     { label: salesLabel(period), value: formatCurrency(d?.period.sales), helper: label, icon: TrendingUp },
-    { label: 'Amount collected', value: formatCurrency(d?.period.collected), helper: d?.period.refunded ? `${formatCurrency(d.period.refunded)} refunded` : 'Cash, UPI, card and bank', icon: Wallet, tone: 'secondary' },
-    { label: 'Amount pending', value: formatCurrency(d?.period.due), helper: `${formatNumber((d?.status.partial.count ?? 0) + (d?.status.unpaid.count ?? 0))} bills not fully paid`, icon: Clock, tone: 'warning' },
+    { label: 'Paid', value: formatCurrency(d?.period.collected), helper: d?.period.refunded ? `${formatCurrency(d.period.refunded)} refunded` : 'Cash, UPI, card and bank', icon: Wallet, tone: 'success' },
+    { label: 'Due', value: formatCurrency(d?.period.due), helper: `${formatNumber((d?.status.partial.count ?? 0) + (d?.status.unpaid.count ?? 0))} bills not fully paid`, icon: Clock, tone: 'error' },
     { label: 'Bills', value: formatNumber(d?.period.bills), helper: `Average ${formatCurrency(d?.period.averageBill)}`, icon: ReceiptText, tone: 'info' },
-    { label: 'Total outstanding', value: formatCurrency(d?.balances.outstanding), helper: `${formatNumber(d?.balances.customersWithDue)} customers owe money`, icon: HandCoins, tone: 'error' },
+    { label: 'Total due (all customers)', value: formatCurrency(d?.balances.outstanding), helper: `${formatNumber(d?.balances.customersWithDue)} customers owe money`, icon: HandCoins, tone: 'error' },
     { label: 'Advance held', value: formatCurrency(d?.balances.advance), helper: `${formatNumber(d?.balances.customersWithAdvance)} customers in credit`, icon: PiggyBank, tone: 'secondary' },
   ];
 
@@ -90,7 +90,7 @@ export default function BillingDashboardPage() {
   const statusSlices = status
     ? [
       { label: `Paid (${status.paid.count})`, value: status.paid.amount, color: 'success.main' },
-      { label: `Partial (${status.partial.count})`, value: status.partial.amount, color: 'warning.main' },
+      { label: `Partly paid (${status.partial.count})`, value: status.partial.amount, color: 'warning.main' },
       { label: `Unpaid (${status.unpaid.count})`, value: status.unpaid.amount, color: 'error.main' },
     ]
     : [];
@@ -121,7 +121,7 @@ export default function BillingDashboardPage() {
             <BarChart
               title="Monthly sales"
               points={months}
-              series={[{ key: 'sales', label: 'Sales', color: 'chart.bar' }, { key: 'collected', label: 'Collected', color: 'chart.bar2' }]}
+              series={[{ key: 'sales', label: 'Sales', color: 'chart.bar' }, { key: 'collected', label: 'Paid', color: 'chart.bar2' }]}
             />
           }
           rows={monthTotals ? [...months, { label: 'Total', ...monthTotals }] : months}
@@ -129,7 +129,7 @@ export default function BillingDashboardPage() {
             { key: 'label', label: 'Month' },
             { key: 'bills', label: 'Bills', format: formatNumber },
             { key: 'sales', label: 'Sales', format: formatCurrency },
-            { key: 'collected', label: 'Collected', format: formatCurrency },
+            { key: 'collected', label: 'Paid', format: formatCurrency },
             { key: 'due', label: 'Due', format: formatCurrency },
           ]}
         />
@@ -140,7 +140,7 @@ export default function BillingDashboardPage() {
           height={220}
           chart={
             years.length ? (
-              <BarChart title="Yearly sales" points={years} height={240} series={[{ key: 'sales', label: 'Sales', color: 'chart.bar' }, { key: 'collected', label: 'Collected', color: 'chart.bar2' }]} />
+              <BarChart title="Yearly sales" points={years} height={240} series={[{ key: 'sales', label: 'Sales', color: 'chart.bar' }, { key: 'collected', label: 'Paid', color: 'chart.bar2' }]} />
             ) : (
               <Typography variant="body2" color="text.secondary" sx={{ py: 6, textAlign: 'center' }}>No bills yet</Typography>
             )
@@ -150,7 +150,7 @@ export default function BillingDashboardPage() {
             { key: 'label', label: 'Year' },
             { key: 'bills', label: 'Bills', format: formatNumber },
             { key: 'sales', label: 'Sales', format: formatCurrency },
-            { key: 'collected', label: 'Collected', format: formatCurrency },
+            { key: 'collected', label: 'Paid', format: formatCurrency },
             { key: 'due', label: 'Due', format: formatCurrency },
           ]}
         />

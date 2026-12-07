@@ -110,8 +110,8 @@ export default function PurchaseDashboardPage() {
 
   const periodKpis = [
     { label: 'Purchases', value: formatCurrency(d?.period.amount), helper: `${formatNumber(d?.period.count)} purchases · ${label}`, icon: ShoppingCart },
-    { label: 'Paid to suppliers', value: formatCurrency(d?.period.paid), helper: label, icon: Wallet, tone: 'secondary' },
-    { label: 'Supplier dues', value: formatCurrency(d?.suppliers.outstanding), helper: `${formatNumber(d?.suppliers.withDue)} of ${formatNumber(d?.suppliers.companies)} companies`, icon: HandCoins, tone: 'error' },
+    { label: 'Paid to suppliers', value: formatCurrency(d?.period.paid), helper: label, icon: Wallet, tone: 'success' },
+    { label: 'Due to suppliers', value: formatCurrency(d?.suppliers.outstanding), helper: `${formatNumber(d?.suppliers.withDue)} of ${formatNumber(d?.suppliers.companies)} companies`, icon: HandCoins, tone: 'error' },
     { label: 'Stock value', value: formatCurrency(d?.stock.value), helper: `${formatNumber(d?.stock.low)} low · ${formatNumber(d?.stock.out)} out of stock`, icon: Boxes, tone: 'info' },
   ];
 
@@ -246,7 +246,7 @@ export default function PurchaseDashboardPage() {
           }))}
         />
         <ListCard
-          title="Pending supplier payments"
+          title="Due to suppliers"
           icon={Building2}
           loading={loading}
           empty="Nothing is due to suppliers"

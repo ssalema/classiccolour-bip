@@ -23,7 +23,7 @@ const trustProxy = z
 
 const DURATION_UNITS_MS = { s: 1000, m: 60 * 1000, h: 60 * 60 * 1000, d: 24 * 60 * 60 * 1000 };
 
-/** Duration string such as "15m", "12h" or "7d" (a format jsonwebtoken also accepts). */
+/** Duration such as "15m", "12h" or "7d". */
 const duration = z
   .string()
   .trim()
@@ -62,6 +62,11 @@ const envSchema = z
     path: ['JWT_REFRESH_SECRET'],
     message: 'JWT_REFRESH_SECRET must differ from JWT_ACCESS_SECRET',
   })
+  // A guessed hop count lets clients forge X-Forwarded-For and dodge the per-IP login limits.
+  .refine((e) => e.NODE_ENV !== 'production' || e.TRUST_PROXY !== undefined, {
+    path: ['TRUST_PROXY'],
+    message: 'TRUST_PROXY is required in production: the number of proxies in front of the API (e.g. 1), or false if none (see .env.example)',
+  })
   .refine((e) => SESSION_MAX_AGE_MS >= durationToMs(e.JWT_REFRESH_EXPIRES_IN), {
     path: ['JWT_REFRESH_EXPIRES_IN'],
     message: 'JWT_REFRESH_EXPIRES_IN must not exceed the 30-day session cap',
@@ -92,8 +97,8 @@ export const env = Object.freeze({
   sessionMaxAgeMs: SESSION_MAX_AGE_MS,
   bcryptSaltRounds: BCRYPT_SALT_ROUNDS,
   cookieSameSite: raw.COOKIE_SAMESITE ?? (raw.NODE_ENV === 'production' ? 'none' : 'strict'),
-  // Default: one proxy in production, none elsewhere.
-  trustProxy: raw.TRUST_PROXY ?? (raw.NODE_ENV === 'production' ? 1 : false),
+  // Required in production (checked above); no proxy elsewhere unless set.
+  trustProxy: raw.TRUST_PROXY ?? false,
   // Browsers send Origin lowercase with no trailing slash, so normalise to match.
   clientOrigins: raw.CLIENT_URL.split(',').map((o) => o.trim().replace(/\/+$/, '').toLowerCase()).filter(Boolean),
   cloudinaryEnabled: Boolean(

@@ -8,13 +8,13 @@ import { PAYMENT_STATUS, PURCHASE_PREFIX } from '../../constants/index.js';
 import { logger } from '../../config/logger.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { paymentStatusOf, roundMoney, roundQty, sumMoney } from '../../utils/money.js';
-import { buildPaginationMeta, dateRange, escapeRegex, sortSpec } from '../../utils/query.js';
-import { isDuplicateKey, runInTransaction } from '../../services/transaction.js';
+import { buildPaginationMeta, dateRange, escapeRegex, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
+import { isDuplicateKey, runInTransaction, runOnceInTransaction } from '../../services/transaction.js';
 import { allocateNumber, numberContext, resyncCounter } from '../../services/numbering.js';
 import { applyStockChanges, assertQtyFitsUnit, loadProducts } from '../../services/inventory.js';
 import { adjustCompany, newBatchId } from '../../services/ledger.js';
 import { audit, createdByFields } from '../../services/audit.js';
-import { cached, invalidateCache } from '../../services/cache.js';
+import { cached, invalidateCache, TAGS } from '../../services/cache.js';
 import { getSettingsDoc } from '../settings/setting.service.js';
 import { settlePurchase, writeSupplierPayments } from './purchaseSettlement.js';
 
@@ -32,7 +32,7 @@ const purchaseNumbering = async () => {
   return { prefix: PURCHASE_PREFIX, digits: settings.billing?.sequenceDigits ?? 4, fyStartMonth: settings.billing?.fyStartMonth ?? 4 };
 };
 
-// ---------------------------------------------------------------- items
+// Items
 
 function buildItems(rows, products, keepIds = new Set()) {
   return rows.map((row, i) => {
@@ -53,35 +53,43 @@ function buildItems(rows, products, keepIds = new Set()) {
 const stockIn = (items, sign) => items.map((i) => ({ product: i.product, qty: roundQty(sign * i.qty), unitCost: sign > 0 ? i.rate : null }));
 
 /**
- * Sets each product's purchase price to the rate on its latest active purchase (by date, then save
- * time). Selling price is never touched. Price changes are logged with where they came from.
+ * Sets each product's purchase price to the rate on its latest purchase (by date, then save time).
+ * Selling price is never touched. Price changes are logged.
  */
 async function refreshPurchasePrices(productIds, { source, ref, ctx }, session) {
-  for (const id of new Set(productIds.map(String))) {
-    const [latest] = await Purchase.aggregate([
-      { $match: { 'items.product': new mongoose.Types.ObjectId(id) } },
-      { $sort: { date: -1, createdAt: -1, _id: -1 } },
-      { $limit: 1 },
-      { $project: { date: 1, items: { $filter: { input: '$items', cond: { $eq: ['$$this.product', new mongoose.Types.ObjectId(id)] } } } } },
-    ]).session(session);
+  const ids = [...new Set(productIds.map(String))].map((id) => new mongoose.Types.ObjectId(id));
+  if (!ids.length) return;
 
-    const product = await Product.findById(id).select('purchasePrice lastPurchaseAt').session(session).lean();
-    if (!product) continue;
-    const rate = latest ? latest.items.at(-1).rate : product.purchasePrice;
-    const lastPurchaseAt = latest ? latest.date : null;
+  // Latest row per product in one pass: newest purchase first, then its last row for that product.
+  // Sequential: a transaction session runs one operation at a time.
+  const latestRows = await Purchase.aggregate([
+    { $match: { 'items.product': { $in: ids } } },
+    { $project: { date: 1, createdAt: 1, items: { product: 1, rate: 1 } } },
+    { $unwind: { path: '$items', includeArrayIndex: 'row' } },
+    { $match: { 'items.product': { $in: ids } } },
+    { $sort: { date: -1, createdAt: -1, _id: -1, row: -1 } },
+    { $group: { _id: '$items.product', rate: { $first: '$items.rate' }, date: { $first: '$date' } } },
+  ]).session(session);
+  const products = await Product.find({ _id: { $in: ids } }).select('purchasePrice lastPurchaseAt').session(session).lean();
+  const latest = new Map(latestRows.map((r) => [String(r._id), r]));
+
+  const updates = [];
+  const history = [];
+  for (const product of products) {
+    const row = latest.get(String(product._id));
+    const rate = row ? row.rate : product.purchasePrice;
+    const lastPurchaseAt = row ? row.date : null;
     if (rate === product.purchasePrice && String(lastPurchaseAt) === String(product.lastPurchaseAt)) continue;
-
-    await Product.updateOne({ _id: id }, { $set: { purchasePrice: rate, lastPurchaseAt } }, { session });
+    updates.push({ updateOne: { filter: { _id: product._id }, update: { $set: { purchasePrice: rate, lastPurchaseAt } } } });
     if (rate !== product.purchasePrice) {
-      await PriceHistory.create(
-        [{ product: id, field: 'purchasePrice', from: product.purchasePrice, to: rate, source, ref, by: ctx.user?.id, byName: ctx.user?.name ?? '' }],
-        { session },
-      );
+      history.push({ product: product._id, field: 'purchasePrice', from: product.purchasePrice, to: rate, source, ref, by: ctx.user?.id, byName: ctx.user?.name ?? '' });
     }
   }
+  if (updates.length) await Product.bulkWrite(updates, { session });
+  if (history.length) await PriceHistory.insertMany(history, { session });
 }
 
-// ---------------------------------------------------------------- reads
+// Reads
 
 function buildFilter({ search, from, to, company, product, status }) {
   const filter = {};
@@ -91,14 +99,17 @@ function buildFilter({ search, from, to, company, product, status }) {
   const date = dateRange(from, to);
   if (date) filter.date = date;
   if (search) {
-    const rx = new RegExp(escapeRegex(search), 'i');
-    const prefix = new RegExp(`^${escapeRegex(search.toUpperCase())}`);
-    const key = invoiceKeyOf(search);
-    filter.$or = [{ purchaseNo: prefix }, { companyName: rx }, { 'items.productName': rx }];
-    if (key) filter.$or.push({ invoiceKey: new RegExp(`^${escapeRegex(key)}`) });
+    // Index-backed: purchase number prefix, or typed words matching company, product or invoice words.
+    const byNumber = { purchaseNo: new RegExp(`^${escapeRegex(search.toUpperCase())}`) };
+    const byWords = wordPrefixFilter('searchWords', search);
+    filter.$or = byWords ? [byNumber, byWords] : [byNumber];
   }
   return filter;
 }
+
+/** Search words for a purchase: company, product names, invoice number and its compact form. */
+export const purchaseWords = ({ companyName, invoiceNo, items }) =>
+  searchWords(companyName, invoiceNo ?? '', invoiceKeyOf(invoiceNo) ?? '', ...items.map((i) => i.productName));
 
 export function summarizePurchases(query) {
   const { search, from, to, company, product, status } = query;
@@ -116,21 +127,27 @@ export function summarizePurchases(query) {
         },
       },
       { $project: { _id: 0 } },
-    ]);
+    ]).option(scanLimit(search));
     const base = row ?? { totalAmount: 0, paid: 0, due: 0, count: 0, unpaidCount: 0 };
     return { ...base, totalAmount: roundMoney(base.totalAmount), paid: roundMoney(base.paid), due: roundMoney(base.due) };
-  });
+  }, [TAGS.PURCHASES]);
 }
+
+/** Time cap for searches: a safety net so a bad query can't tie up the database (becomes a 400). */
+const SEARCH_MAX_TIME_MS = 5000;
+const scanLimit = (search) => (search ? { maxTimeMS: SEARCH_MAX_TIME_MS } : {});
 
 export async function listPurchases(query) {
   const { page, limit, sort, order, summary: withSummary } = query;
   const filter = buildFilter(query);
+  const limits = scanLimit(query.search);
+  // The summary already counts the filtered set, so the separate count only runs without it.
   const [rows, total, summary] = await Promise.all([
-    Purchase.find(filter).sort(sortSpec(sort, order)).skip((page - 1) * limit).limit(limit).select(LIST_FIELDS).lean(),
-    Purchase.countDocuments(filter),
+    Purchase.find(filter, null, limits).sort(sortSpec(sort, order)).skip((page - 1) * limit).limit(limit).select(LIST_FIELDS).lean(),
+    withSummary ? null : Purchase.countDocuments(filter, limits),
     withSummary ? summarizePurchases(query) : null,
   ]);
-  const meta = buildPaginationMeta({ page, limit, total });
+  const meta = buildPaginationMeta({ page, limit, total: withSummary ? summary.count : total });
   if (summary) meta.summary = summary;
   return { data: rows, meta };
 }
@@ -142,7 +159,7 @@ export async function getPurchase(id) {
   return { ...purchase, payments };
 }
 
-// ---------------------------------------------------------------- create
+// Create
 
 const findByRequestId = async (requestId) => (requestId ? Purchase.findOne({ requestId }).lean() : null);
 const savesInFlight = new Map();
@@ -166,7 +183,7 @@ async function savePurchaseWithRetry(body, ctx) {
   for (let attempt = 1; attempt <= MAX_NUMBER_ATTEMPTS; attempt += 1) {
     try {
       const purchase = await runInTransaction((session) => savePurchase(body, ctx, context, session));
-      invalidateCache();
+      invalidateCache(TAGS.PURCHASES, TAGS.STOCK);
       logger.info('Purchase created', { purchaseNo: purchase.purchaseNo, total: purchase.total });
       return { purchase, created: true };
     } catch (err) {
@@ -202,6 +219,7 @@ async function savePurchase(body, ctx, context, session) {
       companyName: company.name,
       invoiceNo,
       invoiceKey: invoiceKeyOf(invoiceNo),
+      searchWords: purchaseWords({ companyName: company.name, invoiceNo, items }),
       date,
       items,
       total,
@@ -233,11 +251,11 @@ async function savePurchase(body, ctx, context, session) {
     summary: `${company.name}${invoiceNo ? ` · inv ${invoiceNo}` : ''} · ₹${total}`,
   }, session);
 
-  const { requestId: _key, ...saved } = purchase.toObject();
+  const { requestId: _key, searchWords: _w, ...saved } = purchase.toObject();
   return saved;
 }
 
-// ---------------------------------------------------------------- edit
+// Edit
 
 const EDIT_CONFLICT = 'This purchase was changed somewhere else after you opened it. Reload it and make your changes again.';
 
@@ -264,14 +282,16 @@ function diffPurchase(current, next) {
 }
 
 /**
- * Edits a purchase: stock is re-diffed per product (removing stock that was already sold is refused)
- * and the total may not drop below what was already paid.
+ * Edits a purchase: stock is re-diffed per product (can't remove stock already sold)
+ * and the total can't drop below what was already paid.
  */
 export async function updatePurchase(id, body, ctx) {
   try {
     const result = await runInTransaction(async (session) => {
       const current = await Purchase.findOne({ _id: id }).session(session).lean();
       if (!current) throw ApiError.notFound('Purchase not found');
+      // Retry of a save that already went through (response lost): report it, don't refuse it.
+      if (body.requestId && current.history?.some((h) => h.requestId === body.requestId)) return { purchase: current, changed: false, replayed: true };
       if (body.updatedAt && current.updatedAt?.getTime() !== body.updatedAt.getTime()) throw ApiError.conflict(EDIT_CONFLICT);
 
       const products = await loadProducts(body.items.map((r) => r.product), session);
@@ -293,8 +313,8 @@ export async function updatePurchase(id, body, ctx) {
       const updated = await Purchase.findOneAndUpdate(
         { _id: id, updatedAt: current.updatedAt, paidAmount: current.paidAmount },
         {
-          $set: { ...next, invoiceKey: invoiceKeyOf(body.invoiceNo), balanceDue, paymentStatus: paymentStatusOf(total, balanceDue), updatedAt: at },
-          $push: { history: { at, by: ctx.user.id, byName: ctx.user.name, action: 'edit', changes } },
+          $set: { ...next, invoiceKey: invoiceKeyOf(body.invoiceNo), searchWords: purchaseWords({ companyName: current.companyName, invoiceNo: body.invoiceNo, items }), balanceDue, paymentStatus: paymentStatusOf(total, balanceDue), updatedAt: at },
+          $push: { history: { at, by: ctx.user.id, byName: ctx.user.name, action: 'edit', changes, requestId: body.requestId } },
         },
         { returnDocument: 'after', runValidators: true, timestamps: false, session },
       ).lean();
@@ -318,7 +338,7 @@ export async function updatePurchase(id, body, ctx) {
       }, session);
       return { purchase: updated, changed: true };
     });
-    if (result.changed) invalidateCache();
+    if (result.changed) invalidateCache(TAGS.PURCHASES, TAGS.STOCK);
     return result;
   } catch (err) {
     if (isDuplicateKey(err, 'invoiceKey')) throw invoiceTaken(body.invoiceNo);
@@ -326,11 +346,11 @@ export async function updatePurchase(id, body, ctx) {
   }
 }
 
-// ---------------------------------------------------------------- delete
+// Delete
 
 /**
- * Deletes a purchase for good: its stock is taken back out and product purchase prices fall back to
- * the latest remaining purchase. Blocked while payments on it are active (void them first).
+ * Deletes a purchase for good: its stock is taken back out and purchase prices fall back to the
+ * latest remaining purchase. Blocked while it has active payments (void them first).
  */
 export async function deletePurchase(id, ctx) {
   const purchase = await runInTransaction(async (session) => {
@@ -353,16 +373,17 @@ export async function deletePurchase(id, ctx) {
     await audit(ctx, { action: 'purchase.delete', entity: 'Purchase', entityId: current._id, label: current.purchaseNo, summary: 'Deleted; stock removed' }, session);
     return removed;
   });
-  invalidateCache();
+  invalidateCache(TAGS.PURCHASES, TAGS.STOCK);
   logger.info('Purchase deleted', { purchaseNo: purchase.purchaseNo });
   return purchase;
 }
 
-// ---------------------------------------------------------------- payments
+// Payments
 
 export async function addPurchasePayment(id, { amount, mode, reference, date = new Date(), note, requestId }, ctx) {
-  if (requestId && (await SupplierPayment.exists({ requestId }))) return { purchase: await getPurchase(id), duplicate: true };
-  await runInTransaction(async (session) => {
+  const isRecorded = (key) => SupplierPayment.exists({ requestId: key }).then(Boolean);
+  if (requestId && (await isRecorded(requestId))) return { purchase: await getPurchase(id), duplicate: true };
+  const { duplicate: repeated } = await runOnceInTransaction(requestId, isRecorded, async (session) => {
     const current = await Purchase.findOne({ _id: id }).session(session).lean();
     if (!current) throw ApiError.notFound('Purchase not found');
     if (current.balanceDue <= 0) throw ApiError.badRequest('This purchase is already fully paid.');
@@ -378,7 +399,8 @@ export async function addPurchasePayment(id, { amount, mode, reference, date = n
     await adjustCompany(current.company, { totalPaid: amount, outstanding: -amount }, session);
     await audit(ctx, { action: 'purchase.payment', entity: 'Purchase', entityId: current._id, label: current.purchaseNo, summary: `₹${amount} ${mode}` }, session);
   });
-  invalidateCache();
+  if (repeated) return { purchase: await getPurchase(id), duplicate: true };
+  invalidateCache(TAGS.PURCHASES);
   return { purchase: await getPurchase(id), duplicate: false };
 }
 
@@ -401,6 +423,6 @@ export async function voidPurchasePayment(id, paymentId, { reason }, ctx) {
     await adjustCompany(current.company, { totalPaid: -payment.amount, outstanding: payment.amount }, session);
     await audit(ctx, { action: 'purchase.payment_void', entity: 'Purchase', entityId: current._id, label: current.purchaseNo, summary: `₹${payment.amount} voided · ${reason}` }, session);
   });
-  invalidateCache();
+  invalidateCache(TAGS.PURCHASES);
   return getPurchase(id);
 }

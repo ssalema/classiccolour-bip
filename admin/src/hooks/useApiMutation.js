@@ -4,9 +4,8 @@ import { invalidateBusinessData } from '../api/queryKeys';
 import { getErrorMessage } from '../utils/errors';
 
 /**
- * A write to the API: shows the server's message, refreshes every business query (money, stock and
- * counts are linked) and reports errors. `onSuccess(response)` runs after the refresh starts.
- * Pass `setError` (react-hook-form) to put field errors from the server under their inputs.
+ * API write: shows the server message, refreshes all business queries (money, stock and counts
+ * are linked) and shows errors. `onSuccess(response)` runs after the refresh starts.
  */
 export function useApiMutation(mutationFn, { onSuccess, successMessage, errorMessage, silent = false } = {}) {
   const queryClient = useQueryClient();

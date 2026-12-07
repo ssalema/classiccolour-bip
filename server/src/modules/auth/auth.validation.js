@@ -1,12 +1,24 @@
 import { z } from 'zod';
 
+/** Fragments that top every leaked-password list (and the business name): a password containing one is guessable. */
+const WEAK_FRAGMENTS = [
+  'password', 'passw0rd', 'qwerty', 'asdfgh', 'zxcvbn', '123456', '654321', 'abcdef', 'abc123',
+  'admin', 'welcome', 'letmein', 'iloveyou', 'monkey', 'dragon', 'india', 'classic', 'colour', 'color',
+];
+const MIN_UNIQUE_CHARS = 5;
+
 /** Shared with the admin CLI (scripts/admin.js), so every way of setting a password has the same rules. */
 export const password = z
   .string()
-  .min(8, 'Password must be at least 8 characters')
+  .min(10, 'Password must be at least 10 characters')
   .max(72, 'Password must be at most 72 characters')
   .regex(/[A-Za-z]/, 'Password must contain a letter')
-  .regex(/\d/, 'Password must contain a number');
+  .regex(/\d/, 'Password must contain a number')
+  .refine((v) => new Set(v.toLowerCase()).size >= MIN_UNIQUE_CHARS, 'Password repeats too few characters')
+  .refine(
+    (v) => !WEAK_FRAGMENTS.some((w) => v.toLowerCase().includes(w)),
+    'Password is too common or easy to guess. Avoid words like "password", "admin" or the shop name',
+  );
 
 export const username = z
   .string()

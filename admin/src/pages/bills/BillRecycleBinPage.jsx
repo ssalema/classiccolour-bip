@@ -8,6 +8,7 @@ import { billApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { useListParams } from '../../hooks/useListParams';
+import { useClampPage } from '../../hooks/useUrlState';
 import { formatCurrency, formatDate, formatDateTime, formatPhone, formatTimeRemaining } from '../../utils/format';
 import { BILL_RETENTION_DAYS, ROUTES } from '../../config/constants';
 import { cardPadding } from '../../theme/theme';
@@ -17,7 +18,7 @@ import { PaginationBar } from '../../components/common/PaginationBar';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { ActionIconButton, RowActions } from '../../components/common/ActionIconButton';
 import { EmptyState } from '../../components/common/TableStates';
-import { DataTable, ListToolbar, Money } from '../customers/ui';
+import { DataTable, ListToolbar, Money } from '../../components/common/DataTable';
 
 const TICK_MS = 60 * 1000; // keeps "time left" honest without refetching
 
@@ -99,10 +100,7 @@ export default function BillRecycleBinPage() {
   }, []);
 
   // Step back a page if its last row was restored or deleted.
-  const { setPage } = params;
-  useEffect(() => {
-    if (meta && params.page > meta.totalPages && meta.total > 0) setPage(meta.totalPages);
-  }, [meta, params.page, setPage]);
+  useClampPage(meta, params.page, params.setPage);
 
   const runAndClose = (mutation, targets, close) => async () => {
     try {
@@ -153,7 +151,7 @@ export default function BillRecycleBinPage() {
       render: rowCheckbox,
       sx: { width: 56, py: 0 },
     },
-    { key: 'billNo', label: 'Bill No', sx: { fontWeight: 600, color: 'primary.main', whiteSpace: 'nowrap' } },
+    { key: 'billNo', label: 'Bill no.', sx: { fontWeight: 600, color: 'primary.main', whiteSpace: 'nowrap' } },
     { key: 'date', label: 'Date', render: (b) => formatDate(b.date), sx: { whiteSpace: 'nowrap' } },
     {
       key: 'customer',

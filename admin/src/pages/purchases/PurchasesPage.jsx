@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Autocomplete, Box, Button, IconButton, MenuItem, TextField, Tooltip } from '@mui/material';
+import { Autocomplete, Box, Button, MenuItem, TextField } from '@mui/material';
 import { CircleDollarSign, HandCoins, Plus, RotateCcw, ShoppingCart, Wallet } from 'lucide-react';
 import { companyApi, purchaseApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
@@ -17,7 +17,8 @@ import { P } from '../../config/permissions';
 import { PERIODS, ROUTES } from '../../config/constants';
 import { describePeriod, resolveDateRange } from '../../utils/dateRange';
 import { formatCurrency, formatNumber } from '../../utils/format';
-import { DataTable, ListToolbar, useClampPage, useListState, usePeriodParams, useQueryParam, useRawParam } from '../customers/ui';
+import { DataTable, ListToolbar, ResetFiltersButton } from '../../components/common/DataTable';
+import { useClampPage, useListState, usePeriodParams, useQueryParam, useRawParam } from '../../hooks/useUrlState';
 import { purchaseColumns } from './purchaseColumns';
 
 const STATUSES = [
@@ -133,19 +134,13 @@ export default function PurchasesPage() {
         minWidth={1080}
         toolbar={
           <ListToolbar>
-            <SearchField value={list.search} onSearch={list.setSearch} placeholder="Purchase no, invoice, company or product" sx={{ maxWidth: { md: 380 } }} />
+            <SearchField value={list.search} onSearch={list.setSearch} placeholder="Purchase no., invoice no., company or product" sx={{ maxWidth: { md: 380 } }} />
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', flex: { md: '0 1 520px' } }}>
               <CompanyFilter value={company} onChange={setCompany} />
               <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 160, flex: 1 }}>
                 {STATUSES.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
               </TextField>
-              {filtered && (
-                <Tooltip title="Reset filters">
-                  <IconButton onClick={reset} aria-label="Reset filters" sx={{ border: 1, borderColor: 'divider', alignSelf: 'center' }}>
-                    <RotateCcw size={18} />
-                  </IconButton>
-                </Tooltip>
-              )}
+              {filtered && <ResetFiltersButton onClick={reset} />}
             </Box>
           </ListToolbar>
         }

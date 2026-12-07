@@ -5,7 +5,8 @@ export const brand = {
   main: '#1E3A5F', // navy: primary actions, headings, active states
   dark: '#0F2A47', // deep navy: sidebar, login panel, printed bill bands
   light: '#3D5A80',
-  teal: '#0E8A87', // teal: secondary actions, highlights, chart accent
+  // teal: credit/advance amounts, highlights. Dark enough to pass WCAG AA as text.
+  teal: '#0D7C79',
   tealDark: '#0A6B69',
   tealLight: '#3FA9A6',
   ink: '#16212E',
@@ -14,6 +15,7 @@ export const brand = {
 
 /** Radius scale. Use these strings in `sx`; bare numbers are multiplied by shape.borderRadius. */
 export const radius = {
+  xs: '3px', // tiny swatches (chart legend keys)
   sm: '6px', // chips, small badges
   md: '8px', // buttons, inputs, icon buttons, inner boxes
   lg: '10px', // nav items, icon badges, segmented controls
@@ -25,6 +27,14 @@ export const radius = {
 
 /** Control heights: `md` lines up with small text fields and buttons, `sm` is for tables and footers. */
 export const control = { sm: 34, md: 40 };
+
+/** Avatar sizes. `sm` is the initials/photo avatar in table rows and the top bar. Spread into `sx`, then set bgcolor. */
+export const avatarSize = {
+  sm: { width: control.sm, height: control.sm, fontSize: 14, fontWeight: 700 },
+};
+
+/** Icon stroke widths: `badge` for 22–26px icons in tinted shapes, `hero` for 28px+ icons. */
+export const iconStroke = { badge: 1.75, hero: 1.5 };
 
 /** Card inner padding (content cards, toolbars above tables). */
 export const cardPadding = { xs: 2, sm: 2.5 };
@@ -62,8 +72,9 @@ export const theme = createTheme({
     mode: 'light',
     primary: { main: brand.main, dark: brand.dark, light: brand.light, contrastText: '#FFFFFF' },
     secondary: { main: brand.teal, dark: brand.tealDark, light: brand.tealLight, contrastText: '#FFFFFF' },
-    success: { main: '#1E8E5A' },
-    warning: { main: '#C77C0E' },
+    // Status colours pass WCAG AA both as text and as chips with white text.
+    success: { main: '#1B7E50' },
+    warning: { main: '#9D620B' },
     error: { main: '#C8372D' },
     info: { main: '#2F6690', contrastText: '#FFFFFF' },
     background: { default: '#F4F7FA', paper: '#FFFFFF' },

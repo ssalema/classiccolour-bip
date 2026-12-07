@@ -7,12 +7,12 @@ import { ApiError } from '../../utils/ApiError.js';
 import { logger } from '../../config/logger.js';
 import { lineAmount, paymentStatusOf, roundMoney, roundQty, sumMoney } from '../../utils/money.js';
 import { buildPaginationMeta, dateRange, escapeRegex, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
-import { isDuplicateKey, runInTransaction } from '../../services/transaction.js';
-import { allocateNumber, numberContext, peekNumber, resyncCounter } from '../../services/numbering.js';
+import { isDuplicateKey, runInTransaction, runOnceInTransaction } from '../../services/transaction.js';
+import { allocateNumber, numberContext, peekNumber, resyncCounter, sequenceOf } from '../../services/numbering.js';
 import { applyStockChanges, assertQtyFitsUnit, loadProducts } from '../../services/inventory.js';
 import { adjustCustomer, newBatchId, writePayments } from '../../services/ledger.js';
-import { audit, createdByFields } from '../../services/audit.js';
-import { cached, invalidateCache } from '../../services/cache.js';
+import { audit, auditMany, createdByFields } from '../../services/audit.js';
+import { cached, invalidateCache, TAGS } from '../../services/cache.js';
 import { billNumbering } from '../settings/setting.service.js';
 import { settleBill } from './billSettlement.js';
 
@@ -24,7 +24,7 @@ const LIST_FIELDS =
 // Live bills: a bill in the recycle bin has deletedAt set.
 const ACTIVE = { deletedAt: null };
 
-// ---------------------------------------------------------------- items & totals
+// Items & totals
 
 const newItemId = () => new mongoose.Types.ObjectId();
 
@@ -69,18 +69,15 @@ function computeTotals(items, extraDiscount) {
 const stockChanges = (items, sign) =>
   items.filter((i) => i.product).map((i) => ({ product: i.product, qty: roundQty(sign * i.qty) }));
 
-// ---------------------------------------------------------------- reads
+// Reads
 
-/**
- * Index-backed search: a bill number ("CC/26-27/0012"), its digits ("0012"), a customer name word
- * or a phone prefix.
- */
+/** Index-backed search: bill number ("CC/26-27/0012"), its sequence ("12"), a customer name word or phone prefix. */
 function searchFilter(search) {
   if (!search) return {};
   if (search.includes('/')) return { billNo: new RegExp(`^${escapeRegex(search.toUpperCase())}`) };
   const byWords = wordPrefixFilter('customerWords', search);
-  if (/^\d+$/.test(search)) {
-    const byNumber = { billNo: new RegExp(`${escapeRegex(search)}$`) };
+  if (/^\d{1,9}$/.test(search)) {
+    const byNumber = { seq: Number(search) };
     return byWords ? { $or: [byWords, byNumber] } : byNumber;
   }
   return byWords ?? { _id: null };
@@ -126,7 +123,7 @@ export function summarizeBills(query) {
       due: roundMoney(base.due),
       averageAmount: roundMoney(base.averageAmount ?? 0),
     };
-  });
+  }, [TAGS.SALES]);
 }
 
 export async function listBills(query) {
@@ -159,7 +156,8 @@ export async function nextBillNumber(date = new Date()) {
 
 /** Recent delivery people (name + latest phone), for the bill form's suggestions. */
 export async function deliveryPersons(search) {
-  const match = { 'deliveryPerson.name': { $nin: ['', null] } };
+  // Live bills only, so the newest-first walk can use the { deletedAt, date } index and stop early.
+  const match = { deletedAt: null, 'deliveryPerson.name': { $nin: ['', null] } };
   if (search) match['deliveryPerson.name'] = { $regex: `^${escapeRegex(search)}`, $options: 'i' };
   return Bill.aggregate([
     { $match: match },
@@ -172,7 +170,7 @@ export async function deliveryPersons(search) {
   ]);
 }
 
-// ---------------------------------------------------------------- create
+// Create
 
 const findByRequestId = async (requestId) => (requestId ? Bill.findOne({ requestId }).lean() : null);
 
@@ -199,7 +197,7 @@ async function saveBillWithRetry(body, ctx) {
   for (let attempt = 1; attempt <= MAX_NUMBER_ATTEMPTS; attempt += 1) {
     try {
       const bill = await runInTransaction((session) => saveBill(body, ctx, { context }, session));
-      invalidateCache();
+      invalidateCache(TAGS.SALES, TAGS.STOCK);
       logger.info('Bill created', { billNo: bill.billNo, total: bill.total });
       return { bill, created: true };
     } catch (err) {
@@ -242,6 +240,7 @@ async function saveBill(body, ctx, { context }, session) {
     [
       {
         billNo,
+        seq: sequenceOf(billNo),
         fy: context.fy.label,
         date,
         customer: customer._id,
@@ -309,7 +308,7 @@ async function saveBill(body, ctx, { context }, session) {
   return saved;
 }
 
-// ---------------------------------------------------------------- edit
+// Edit
 
 const EDIT_CONFLICT =
   'This bill was changed somewhere else after you opened it. Reload it to see the latest version, then make your changes again.';
@@ -363,14 +362,15 @@ function diffBill(current, next) {
 }
 
 /**
- * Edits a bill: re-diffs stock per product, recomputes money and, if the new total is below what was
- * already settled, returns the difference to the customer's advance (advance first, then cash).
+ * Edits a bill: re-diffs stock and money. If the new total is below what was settled, the extra goes back to advance.
  * Refused if the bill changed since `updatedAt`; saving identical values is a no-op.
  */
 export async function updateBill(id, body, ctx) {
   const result = await runInTransaction(async (session) => {
     const current = await Bill.findOne({ _id: id, ...ACTIVE }).session(session).lean();
     if (!current) throw ApiError.notFound('Bill not found or deleted');
+    // Retry of a save that already went through (response lost): report it, don't refuse it.
+    if (body.requestId && current.history?.some((h) => h.requestId === body.requestId)) return { bill: current, changed: false, replayed: true };
     if (body.updatedAt && current.updatedAt?.getTime() !== body.updatedAt.getTime()) throw ApiError.conflict(EDIT_CONFLICT);
 
     const products = await loadProducts(body.items.map((r) => r.product), session);
@@ -418,7 +418,7 @@ export async function updateBill(id, body, ctx) {
           paymentStatus: paymentStatusOf(totals.total, balanceDue),
           updatedAt: at,
         },
-        $push: { history: { at, by: ctx.user.id, byName: ctx.user.name, action: 'edit', changes } },
+        $push: { history: { at, by: ctx.user.id, byName: ctx.user.name, action: 'edit', changes, requestId: body.requestId } },
       },
       { returnDocument: 'after', runValidators: true, timestamps: false, session },
     ).lean();
@@ -462,20 +462,21 @@ export async function updateBill(id, body, ctx) {
     return { bill: updated, changed: true, movedToAdvance: excess };
   });
 
-  if (result.changed) invalidateCache();
+  if (result.changed) invalidateCache(TAGS.SALES, TAGS.STOCK);
   return result;
 }
 
-// ---------------------------------------------------------------- payments on a bill
+// Payments on a bill
 
 /**
- * Records a later payment on a bill: optional advance first, then cash. Cash above the due goes to
- * the customer's advance. `requestId` makes a retried request return the bill instead of paying twice.
+ * Records a later payment: optional advance first, then cash (cash above the due goes to advance).
+ * `requestId` makes a retried request return the bill instead of paying twice.
  */
 export async function addBillPayment(id, { amount, mode, useAdvance, note, requestId }, ctx) {
-  if (requestId && (await Payment.exists({ requestId }))) return { bill: await getBill(id), duplicate: true };
+  const isRecorded = (key) => Payment.exists({ requestId: key }).then(Boolean);
+  if (requestId && (await isRecorded(requestId))) return { bill: await getBill(id), duplicate: true };
 
-  const outcome = await runInTransaction(async (session) => {
+  const { duplicate: repeated, result: outcome } = await runOnceInTransaction(requestId, isRecorded, async (session) => {
     const bill = await Bill.findOne({ _id: id, ...ACTIVE }).session(session).lean();
     if (!bill) throw ApiError.notFound('Bill not found or deleted');
     if (bill.balanceDue <= 0) {
@@ -517,20 +518,22 @@ export async function addBillPayment(id, { amount, mode, useAdvance, note, reque
     }, session);
     return { updated, cash, advance, excess };
   });
+  if (repeated) return { bill: await getBill(id), duplicate: true };
 
-  invalidateCache();
-  return { bill: await getBill(id), ...outcome, duplicate: false };
+  invalidateCache(TAGS.SALES);
+  // The settled bill is already in hand: no second read of the bill, its payments and customer.
+  const { updated: bill, ...rest } = outcome;
+  return { bill, ...rest, duplicate: false };
 }
 
-// ---------------------------------------------------------------- recycle bin
+// Recycle bin
 
 const IN_BIN = { deletedAt: { $ne: null } };
 const BIN_FIELDS = `${LIST_FIELDS} deletedAt deletedByName`;
 
 /**
- * Moves a bill to the recycle bin, settling its money in the same transaction so a binned bill never
- * counts anywhere: advance used goes back to the customer, and cash paid is either credited to their
- * advance or recorded as refunded. Stock sold on the bill stays sold: the goods have left the shop.
+ * Moves a bill to the recycle bin and settles its money: used advance goes back, cash paid is credited to advance or refunded.
+ * Stock stays sold (the goods have left the shop).
  */
 export async function deleteBill(id, { refundTo, refundMode }, ctx) {
   const result = await runInTransaction(async (session) => {
@@ -583,7 +586,7 @@ export async function deleteBill(id, { refundTo, refundMode }, ctx) {
     return deleted;
   });
 
-  invalidateCache();
+  invalidateCache(TAGS.SALES);
   logger.info('Bill deleted', { billNo: result.billNo });
   return result;
 }
@@ -600,8 +603,8 @@ export async function listDeletedBills({ page, limit, search }) {
 }
 
 /**
- * Brings one binned bill back inside the caller's transaction. Its money was settled on delete, so it
- * returns live and unpaid for its full total; stock is untouched (it never went back on delete).
+ * Restores one binned bill (in the caller's transaction). Money was settled on delete, so it comes back
+ * unpaid for its full total; stock is untouched.
  */
 async function reviveBill(bill, ctx, at, session) {
   const revived = await Bill.findOneAndUpdate(
@@ -635,7 +638,7 @@ export async function restoreBill(id, ctx) {
     if (!revived) throw ApiError.conflict('This bill changed while it was being restored. Please reload and try again.');
     return revived;
   });
-  invalidateCache();
+  invalidateCache(TAGS.SALES);
   return bill;
 }
 
@@ -644,7 +647,7 @@ export async function purgeBill(id, ctx) {
   const bill = await Bill.findOneAndDelete({ _id: id, ...IN_BIN }).select('billNo').lean();
   if (!bill) throw ApiError.notFound('Bill not found in the recycle bin');
   await audit(ctx, { action: 'bill.purge', entity: 'Bill', entityId: bill._id, label: bill.billNo, summary: 'Deleted permanently' });
-  invalidateCache();
+  invalidateCache(TAGS.SALES);
   return bill;
 }
 
@@ -658,7 +661,7 @@ export async function restoreBills(ids, ctx) {
     for (const row of rows) if (await reviveBill(row, ctx, at, session)) restored += 1;
     return restored;
   });
-  invalidateCache();
+  invalidateCache(TAGS.SALES);
   return count;
 }
 
@@ -667,9 +670,7 @@ export async function purgeBills(ids, ctx) {
   const rows = await Bill.find({ _id: { $in: ids }, ...IN_BIN }).select('billNo').lean();
   if (!rows.length) throw ApiError.notFound('None of these bills are in the recycle bin');
   const { deletedCount } = await Bill.deleteMany({ _id: { $in: rows.map((r) => r._id) }, ...IN_BIN });
-  for (const row of rows) {
-    await audit(ctx, { action: 'bill.purge', entity: 'Bill', entityId: row._id, label: row.billNo, summary: 'Deleted permanently' });
-  }
-  invalidateCache();
+  await auditMany(ctx, rows.map((row) => ({ action: 'bill.purge', entity: 'Bill', entityId: row._id, label: row.billNo, summary: 'Deleted permanently' })));
+  invalidateCache(TAGS.SALES);
   return deletedCount;
 }

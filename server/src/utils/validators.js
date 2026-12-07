@@ -37,7 +37,7 @@ export const requiredString = (label, max, min = 1) =>
     .max(max, `${label} is too long`);
 
 /** Normalises "+91 98765 43210" / "098765 43210" to the 10 local digits. */
-export const toLocalPhone = (value = '') => {
+const toLocalPhone = (value = '') => {
   const digits = String(value).replace(/\D/g, '');
   if (digits.length > 10 && digits.startsWith('91')) return digits.slice(-10);
   if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);

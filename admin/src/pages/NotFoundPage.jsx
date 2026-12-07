@@ -2,7 +2,7 @@ import { Link as RouterLink } from 'react-router';
 import { Box, Button, Typography } from '@mui/material';
 import { House, SearchX } from 'lucide-react';
 import { ROUTES } from '../config/constants';
-import { radius } from '../theme/theme';
+import { iconStroke, radius } from '../theme/theme';
 
 export default function NotFoundPage() {
   return (
@@ -21,7 +21,7 @@ export default function NotFoundPage() {
             placeItems: 'center',
           }}
         >
-          <SearchX size={34} strokeWidth={1.8} />
+          <SearchX size={34} strokeWidth={iconStroke.hero} />
         </Box>
         <Typography variant="h3" component="p" sx={{ color: 'primary.main', fontWeight: 700 }}>404</Typography>
         <Typography variant="h5" component="h1" sx={{ mt: 1 }}>Page not found</Typography>

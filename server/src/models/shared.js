@@ -32,6 +32,8 @@ export const historySchema = new mongoose.Schema(
     action: { type: String, default: 'edit' },
     note: { type: String, trim: true, maxlength: 300, default: '' },
     changes: { type: [changeSchema], default: [] },
+    // Idempotency key, so a retried save is not refused as a conflict.
+    requestId: { type: String },
   },
   { versionKey: false },
 );

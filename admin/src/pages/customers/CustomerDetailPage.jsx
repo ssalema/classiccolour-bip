@@ -2,33 +2,37 @@ import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
-  Avatar, Box, Button, Card, Divider, IconButton, Link, ListItemIcon, Menu, MenuItem, Skeleton, Tab, Tabs, Typography,
+  Avatar, Box, Button, Card, Divider, Link, ListItemIcon, Menu, MenuItem, Tab, Tabs, Typography,
 } from '@mui/material';
 import {
-  ArrowLeft, Banknote, CircleDollarSign, EllipsisVertical, HandCoins, Pencil, Plus, ReceiptText, RotateCcw, Trash2, Undo2, Wallet,
+  Banknote, CircleDollarSign, EllipsisVertical, HandCoins, Pencil, Plus, ReceiptText, RotateCcw, Trash2, Undo2, Wallet,
   WalletCards,
 } from 'lucide-react';
 import { billApi, customerApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
+import { DetailPageSkeleton } from '../../components/common/Skeletons';
+import { PageError } from '../../components/common/PageError';
+import { ActionIconButton } from '../../components/common/ActionIconButton';
 import { PaginationBar } from '../../components/common/PaginationBar';
 import { StatCard } from '../../components/common/StatCard';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { PaymentDialog } from '../../components/common/PaymentDialog';
 import { PaymentStatusChip } from '../../components/common/StatusChip';
-import { EmptyState, ErrorState } from '../../components/common/TableStates';
+import { EmptyState } from '../../components/common/TableStates';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { usePermission } from '../../hooks/usePermission';
 import { P } from '../../config/permissions';
 import { LEDGER_KIND_LABELS, PAYMENT_MODE_LABELS, ROUTES } from '../../config/constants';
 import { cardPadding } from '../../theme/theme';
 import { EMPTY_VALUE, formatCurrency, formatDate, formatNumber, formatPhone, initials } from '../../utils/format';
-import { getErrorMessage } from '../../utils/errors';
 import { useBillActions } from '../../hooks/useBillActions';
 import { BillRowActions } from '../../components/bill/BillRowActions';
 import { DeleteBillDialog } from '../bills/DeleteBillDialog';
 import { CustomerFormDialog } from './CustomerFormDialog';
-import { DataTable, Field, Money, Stat, useQueryParam } from './ui';
+import { DataTable, Money } from '../../components/common/DataTable';
+import { Field, Stat } from '../../components/common/DetailParts';
+import { useQueryParam } from '../../hooks/useUrlState';
 
 const PAGE_SIZE = 10;
 
@@ -47,7 +51,7 @@ function BillsTab({ customerId }) {
   });
   const rows = data?.data ?? [];
   const columns = [
-    { key: 'billNo', label: 'Bill No', render: (b) => <Typography variant="body2" sx={{ fontWeight: 600, color: 'primary.main', whiteSpace: 'nowrap' }}>{b.billNo}</Typography> },
+    { key: 'billNo', label: 'Bill no.', render: (b) => <Typography variant="body2" sx={{ fontWeight: 600, color: 'primary.main', whiteSpace: 'nowrap' }}>{b.billNo}</Typography> },
     { key: 'date', label: 'Date', render: (b) => formatDate(b.date), sx: { whiteSpace: 'nowrap' } },
     { key: 'total', label: 'Total', align: 'right', render: (b) => <Money value={b.total} strong /> },
     { key: 'paid', label: 'Paid', align: 'right', render: (b) => <Money value={(b.paidAmount ?? 0) + (b.advanceApplied ?? 0)} /> },
@@ -140,15 +144,9 @@ export default function CustomerDetailPage() {
   const remove = useApiMutation(() => customerApi.remove(id), { onSuccess: () => navigate(ROUTES.CUSTOMERS, { replace: true }) });
 
   if (error) {
-    return (
-      <Card>
-        <ErrorState message={getErrorMessage(error)} onRetry={error.response?.status === 404 ? undefined : refetch} />
-        <Box sx={{ textAlign: 'center', pb: 4 }}>
-          <Button component={RouterLink} to={ROUTES.CUSTOMERS} variant="outlined" startIcon={<ArrowLeft size={18} />}>Back to customers</Button>
-        </Box>
-      </Card>
-    );
+    return <PageError title="Customer" breadcrumbs={[{ label: 'Customers', to: ROUTES.CUSTOMERS }]} error={error} onRetry={refetch} backTo={ROUTES.CUSTOMERS} backLabel="Back to customers" />;
   }
+  if (isLoading) return <DetailPageSkeleton />;
 
   const stats = customer?.stats ?? {};
   const advance = customer?.advanceBalance ?? 0;
@@ -160,14 +158,12 @@ export default function CustomerDetailPage() {
   return (
     <>
       <PageHeader
-        breadcrumbs={[{ label: 'Customers', to: ROUTES.CUSTOMERS }, { label: isLoading ? <Skeleton width={120} /> : customer.name }]}
-        title={isLoading ? <Skeleton width={240} /> : customer.name}
-        subtitle={isLoading ? <Skeleton width={160} /> : formatPhone(customer.phone)}
+        breadcrumbs={[{ label: 'Customers', to: ROUTES.CUSTOMERS }, { label: customer.name }]}
         actions={
           <>
             {canPay && (
-              <Button variant="outlined" color="secondary" startIcon={<Banknote size={18} />} disabled={!customer} onClick={() => setDialog('pay')}>
-                Receive payment
+              <Button variant="outlined" startIcon={<Banknote size={18} />} disabled={!customer} onClick={() => setDialog('pay')}>
+                Record payment
               </Button>
             )}
             {can(P.BILLS_CREATE) && (
@@ -176,9 +172,9 @@ export default function CustomerDetailPage() {
               </Button>
             )}
             {(canPay || canManage) && (
-              <IconButton aria-label="More actions" onClick={(e) => setMenuAnchor(e.currentTarget)} disabled={!customer} sx={{ border: 1, borderColor: 'divider', flex: '0 0 auto !important', minWidth: '40px !important' }}>
+              <ActionIconButton title="More actions" size="md" aria-haspopup="menu" aria-expanded={menuAnchor ? 'true' : undefined} onClick={(e) => setMenuAnchor(e.currentTarget)} disabled={!customer}>
                 <EllipsisVertical size={18} />
-              </IconButton>
+              </ActionIconButton>
             )}
           </>
         }
@@ -213,24 +209,28 @@ export default function CustomerDetailPage() {
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0, flex: '1 1 260px' }}>
             <Avatar sx={{ width: 52, height: 52, bgcolor: 'primary.main', fontWeight: 700 }}>{initials(customer?.name)}</Avatar>
             <Box sx={{ display: 'grid', gap: 1, minWidth: 0 }}>
-              <Field label="Address">{isLoading ? <Skeleton width={160} /> : customer.address || EMPTY_VALUE}</Field>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="h6" component="h1" sx={{ fontWeight: 700, lineHeight: 1.25, overflowWrap: 'anywhere' }}>{customer.name}</Typography>
+                <Typography variant="body2" color="text.secondary">{formatPhone(customer.phone)}</Typography>
+              </Box>
+              <Field label="Address">{customer.address || EMPTY_VALUE}</Field>
               {customer?.notes && <Field label="Notes">{customer.notes}</Field>}
             </Box>
           </Box>
           <Divider orientation="vertical" flexItem sx={{ display: { xs: 'none', md: 'block' } }} />
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', sm: 'repeat(3, max-content)' }, columnGap: { xs: 2.5, sm: 5 }, rowGap: 2 }}>
-            <Stat label="Customer since" value={formatDate(customer?.createdAt)} loading={isLoading} />
-            <Stat label="Last bill" value={formatDate(customer?.lastBillAt)} loading={isLoading} />
-            <Stat label="Bills" value={formatNumber(stats.billCount)} loading={isLoading} />
+            <Stat label="Customer since" value={formatDate(customer?.createdAt)} />
+            <Stat label="Last bill" value={formatDate(customer?.lastBillAt)} />
+            <Stat label="Bills" value={formatNumber(stats.billCount)} />
           </Box>
         </Box>
       </Card>
 
       <Box sx={{ display: 'grid', gap: { xs: 1.5, sm: 2 }, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, mb: 3 }}>
-        <StatCard label="Total billed" value={formatCurrency(stats.totalBilled)} icon={ReceiptText} loading={isLoading} />
-        <StatCard label="Total paid" value={formatCurrency(stats.totalPaid)} icon={CircleDollarSign} tone="success" loading={isLoading} />
-        <StatCard label="Outstanding" value={formatCurrency(outstanding)} icon={HandCoins} tone="error" loading={isLoading} helper={outstanding > 0 ? 'Still to collect' : 'Nothing due'} />
-        <StatCard label="Advance balance" value={formatCurrency(advance)} icon={WalletCards} tone="secondary" loading={isLoading} helper={advance > 0 ? 'Used on the next bill' : 'No credit held'} />
+        <StatCard label="Total billed" value={formatCurrency(stats.totalBilled)} icon={ReceiptText} />
+        <StatCard label="Total paid" value={formatCurrency(stats.totalPaid)} icon={CircleDollarSign} tone="success" />
+        <StatCard label="Due" value={formatCurrency(outstanding)} icon={HandCoins} tone="error" helper={outstanding > 0 ? 'Still to collect' : 'Nothing due'} />
+        <StatCard label="Advance balance" value={formatCurrency(advance)} icon={WalletCards} tone="secondary" helper={advance > 0 ? 'Used on the next bill' : 'No credit held'} />
       </Box>
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }} textColor="primary" indicatorColor="secondary">
@@ -244,7 +244,7 @@ export default function CustomerDetailPage() {
       <PaymentDialog
         open={dialog === 'pay'}
         onClose={() => setDialog(null)}
-        title="Receive payment"
+        title="Record payment"
         subtitle={customer?.name}
         due={outstanding > 0 ? outstanding : undefined}
         toggle={{ name: 'applyToBills', label: 'Settle unpaid bills first (oldest first)', default: true, help: 'Anything left becomes advance' }}

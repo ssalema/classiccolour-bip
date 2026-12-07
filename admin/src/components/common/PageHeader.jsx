@@ -31,9 +31,11 @@ export function PageHeader({ title, subtitle, breadcrumbs, actions }) {
             )}
           </Breadcrumbs>
         )}
-        <Typography variant="h5" component="h1">
-          {title}
-        </Typography>
+        {title && (
+          <Typography variant="h5" component="h1">
+            {title}
+          </Typography>
+        )}
         {subtitle && (
           <Typography color="text.secondary" sx={{ mt: 0.5 }}>
             {subtitle}
@@ -41,7 +43,7 @@ export function PageHeader({ title, subtitle, breadcrumbs, actions }) {
         )}
       </Box>
       {actions && (
-        // Phones: equal-width buttons on one row; a button that doesn't fit wraps to its own row instead of clipping.
+        // Phones: equal-width buttons; one that doesn't fit wraps instead of clipping.
         <Box
           sx={{
             display: 'flex',
@@ -50,6 +52,8 @@ export function PageHeader({ title, subtitle, breadcrumbs, actions }) {
             justifyContent: { xs: 'stretch', sm: 'flex-end' },
             // "&&" outranks MUI Button's own min-width (64px), which would otherwise let labels clip.
             '&& > *': { flex: { xs: '1 1 0', sm: 'none' }, minWidth: 'max-content', whiteSpace: 'nowrap' },
+            // Square icon buttons (ActionIconButton) keep their size instead of stretching.
+            '&& > .ActionIconButton-root': { flex: '0 0 auto' },
           }}
         >
           {actions}

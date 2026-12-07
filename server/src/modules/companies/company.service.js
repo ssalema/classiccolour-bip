@@ -4,10 +4,10 @@ import { SupplierPayment } from '../../models/SupplierPayment.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { roundMoney } from '../../utils/money.js';
 import { buildPaginationMeta, sortSpec, wordPrefixFilter } from '../../utils/query.js';
-import { isDuplicateKey, runInTransaction } from '../../services/transaction.js';
+import { isDuplicateKey, runOnceInTransaction } from '../../services/transaction.js';
 import { adjustCompany, newBatchId } from '../../services/ledger.js';
 import { audit } from '../../services/audit.js';
-import { invalidateCache } from '../../services/cache.js';
+import { cached, invalidateCache, TAGS } from '../../services/cache.js';
 import { allocateSupplierOldestFirst, writeSupplierPayments } from '../purchases/purchaseSettlement.js';
 
 const LIST_FIELDS = 'name gstin stats lastPurchaseAt createdAt updatedAt';
@@ -35,20 +35,24 @@ export async function listCompanies({ page, limit, search, sort, order, filter }
     ? finder.collation({ locale: 'en', strength: 2 }).sort({ name: order === 'asc' ? 1 : -1, _id: 1 })
     : finder.sort(sortSpec(SORTS[sort], order));
 
-  const [rows, total, totals] = await Promise.all([
+  const [rows, total, summary] = await Promise.all([
     finder.skip((page - 1) * limit).limit(limit).select(LIST_FIELDS).lean(),
     Company.countDocuments(query),
-    Company.aggregate([
-      { $group: { _id: null, count: { $sum: 1 }, purchased: { $sum: '$stats.totalPurchased' }, outstanding: { $sum: '$stats.outstanding' } } },
-    ]),
+    companyTotals(),
   ]);
   const meta = buildPaginationMeta({ page, limit, total });
-  meta.summary = {
-    companies: totals[0]?.count ?? 0,
-    purchased: roundMoney(totals[0]?.purchased ?? 0),
-    outstanding: roundMoney(totals[0]?.outstanding ?? 0),
-  };
+  meta.summary = summary;
   return { data: rows, meta };
+}
+
+/** Totals across every company; cached until the next purchase-side write. */
+function companyTotals() {
+  return cached('companies:totals', async () => {
+    const [row] = await Company.aggregate([
+      { $group: { _id: null, count: { $sum: 1 }, purchased: { $sum: '$stats.totalPurchased' }, outstanding: { $sum: '$stats.outstanding' } } },
+    ]);
+    return { companies: row?.count ?? 0, purchased: roundMoney(row?.purchased ?? 0), outstanding: roundMoney(row?.outstanding ?? 0) };
+  }, [TAGS.PURCHASES]);
 }
 
 export function companyOptions(search) {
@@ -76,6 +80,7 @@ export async function createCompany(body, ctx) {
   await assertNameFree(body.name);
   try {
     const company = await Company.create(body);
+    invalidateCache(TAGS.PURCHASES);
     await audit(ctx, { action: 'company.create', entity: 'Company', entityId: company._id, label: company.name });
     return company.toObject();
   } catch (err) {
@@ -96,6 +101,8 @@ export async function updateCompany(id, body, ctx) {
     if (isDuplicateKey(err, 'name')) throw nameTaken();
     throw err;
   }
+  // Names also show on the purchase dashboard.
+  invalidateCache(TAGS.PURCHASES);
   await audit(ctx, { action: 'company.update', entity: 'Company', entityId: id, label: company.name });
   return company.toObject();
 }
@@ -105,9 +112,15 @@ export async function deleteCompany(id, ctx) {
   if (!company) throw ApiError.notFound('Company not found');
   const [purchases, payments] = await Promise.all([Purchase.exists({ company: id }), SupplierPayment.exists({ company: id })]);
   if (purchases || payments) throw ApiError.conflict('This company has purchases or payments, so it cannot be deleted.');
-  await Company.deleteOne({ _id: id });
+  // A purchase saved after the checks above bumps purchaseCount in its own transaction, so the delete
+  // only goes through while the company is still unused; the checks alone could race.
+  const { deletedCount } = await Company.deleteOne({ _id: id, 'stats.purchaseCount': { $not: { $gt: 0 } } });
+  if (!deletedCount) {
+    if (await Company.exists({ _id: id })) throw ApiError.conflict('This company has purchases or payments, so it cannot be deleted.');
+    throw ApiError.notFound('Company not found');
+  }
   await audit(ctx, { action: 'company.delete', entity: 'Company', entityId: id, label: company.name });
-  invalidateCache();
+  invalidateCache(TAGS.PURCHASES);
   return company;
 }
 
@@ -120,14 +133,13 @@ export async function listCompanyPayments(companyId, { page, limit }) {
   return { data: rows, meta: buildPaginationMeta({ page, limit, total }) };
 }
 
-/**
- * Pays a supplier against their unpaid purchases, oldest first. Paying more than is owed is refused:
- * advances to suppliers are not tracked, so every rupee must land on a purchase.
- */
+/** Pays a supplier's unpaid purchases, oldest first. Overpaying is refused: supplier advances are not tracked. */
 export async function payCompany(companyId, { amount, mode, reference, date = new Date(), note, requestId }, ctx) {
-  if (requestId && (await SupplierPayment.exists({ requestId }))) return { company: await getCompany(companyId), duplicate: true, purchases: 0 };
+  const isRecorded = (key) => SupplierPayment.exists({ requestId: key }).then(Boolean);
+  const duplicate = async () => ({ company: await getCompany(companyId), duplicate: true, purchases: 0 });
+  if (requestId && (await isRecorded(requestId))) return duplicate();
 
-  const outcome = await runInTransaction(async (session) => {
+  const { duplicate: repeated, result: outcome } = await runOnceInTransaction(requestId, isRecorded, async (session) => {
     const company = await Company.findById(companyId).select('name stats').session(session).lean();
     if (!company) throw ApiError.notFound('Company not found');
     const owed = roundMoney(company.stats?.outstanding ?? 0);
@@ -164,7 +176,8 @@ export async function payCompany(companyId, { amount, mode, reference, date = ne
     }, session);
     return { purchases: allocations.length };
   });
+  if (repeated) return duplicate();
 
-  invalidateCache();
+  invalidateCache(TAGS.PURCHASES);
   return { company: await getCompany(companyId), duplicate: false, ...outcome };
 }

@@ -8,7 +8,8 @@ import { ChevronDown, LogOut, Menu as MenuIcon, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ROUTES } from '../../config/constants';
 import { initials } from '../../utils/format';
-import { radius } from '../../theme/theme';
+import { thumbnailUrl } from '../../utils/cloudinary';
+import { avatarSize, radius } from '../../theme/theme';
 import { alpha } from '@mui/material/styles';
 import { now } from '../../utils/appTime';
 import { getErrorMessage } from '../../utils/errors';
@@ -93,7 +94,7 @@ export function Topbar({ onMenuClick, showMenuButton }) {
             color: 'inherit',
           }}
         >
-          <Avatar src={user?.avatar?.url || undefined} alt={user?.displayName} sx={{ width: 34, height: 34, bgcolor: 'primary.main', fontSize: 14, fontWeight: 700 }}>
+          <Avatar src={thumbnailUrl(user?.avatar?.url, avatarSize.sm.width)} alt={user?.displayName} sx={{ ...avatarSize.sm, bgcolor: 'primary.main' }}>
             {initials(user?.displayName || user?.username)}
           </Avatar>
           <Typography variant="subtitle2" sx={{ display: { xs: 'none', sm: 'block' } }}>

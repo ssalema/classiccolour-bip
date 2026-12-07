@@ -11,7 +11,7 @@ import { now } from '../../utils/appTime';
 import { StatCard, StatGrid } from '../../components/common/StatCard';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { PeriodStepper } from '../../components/common/PeriodStepper';
-import { cardPadding } from '../../theme/theme';
+import { cardPadding, iconStroke, radius } from '../../theme/theme';
 
 export const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -116,7 +116,7 @@ export function ListCard({ title, subtitle, rows, loading, empty = 'Nothing to s
           ))}
         {!loading && !rows.length && (
           <Box sx={{ py: 4, textAlign: 'center', color: 'text.secondary' }}>
-            {Icon && <Icon size={28} strokeWidth={1.5} />}
+            {Icon && <Icon size={28} strokeWidth={iconStroke.hero} />}
             <Typography variant="body2" sx={{ mt: 1 }}>{empty}</Typography>
           </Box>
         )}
@@ -135,7 +135,7 @@ export function ListCard({ title, subtitle, rows, loading, empty = 'Nothing to s
                   py: 1.25,
                   px: 1,
                   mx: -1,
-                  borderRadius: '8px',
+                  borderRadius: radius.md,
                   color: 'inherit',
                   textDecoration: 'none',
                   ...(row.to && { '&:hover': { bgcolor: 'action.hover' } }),
@@ -164,13 +164,4 @@ export function ListCard({ title, subtitle, rows, loading, empty = 'Nothing to s
 /** Two-column (lg) responsive grid used for chart and list rows. */
 export function DashGrid({ children, columns = { xs: 'minmax(0,1fr)', lg: 'minmax(0,1.6fr) minmax(0,1fr)' } }) {
   return <Box sx={{ display: 'grid', gap: { xs: 1.5, sm: 2 }, gridTemplateColumns: columns, mb: { xs: 2, sm: 2.5 } }}>{children}</Box>;
-}
-
-/** Section label above a KPI row. */
-export function KpiLabel({ children }) {
-  return (
-    <Typography variant="overline" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-      {children}
-    </Typography>
-  );
 }
