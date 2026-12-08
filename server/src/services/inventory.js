@@ -1,21 +1,13 @@
 import mongoose from 'mongoose';
 import { Product, stockLevelExpr } from '../models/Product.js';
 import { StockMovement } from '../models/StockMovement.js';
-import { UNITS } from '../constants/index.js';
 import { ApiError } from '../utils/ApiError.js';
 import { roundQty } from '../utils/money.js';
 
 /** Tolerance for comparing rounded decimal quantities. */
 const EPSILON = 0.0005;
 
-export const formatQty = (qty, unit) => `${Number(roundQty(qty)).toLocaleString('en-IN', { maximumFractionDigits: 3 })} ${unit}`;
-
-/** Pieces are counted, litres and kilograms may be fractional. */
-export function assertQtyFitsUnit(qty, unit, label) {
-  if (unit === UNITS.PIECE && !Number.isInteger(roundQty(qty))) {
-    throw ApiError.badRequest(`${label}: quantity must be a whole number of pieces`);
-  }
-}
+export const formatQty = (qty) => Number(roundQty(qty)).toLocaleString('en-IN', { maximumFractionDigits: 3 });
 
 /** Sums signed quantities per product, dropping products whose changes cancel out. */
 function netByProduct(changes) {
@@ -32,11 +24,11 @@ function netByProduct(changes) {
 
 const notEnoughStock = (product, needed) =>
   ApiError.conflict(
-    `Not enough stock for "${product.name}": ${formatQty(product.stock, product.unit)} available, ${formatQty(needed, product.unit)} needed.`,
+    `Not enough stock for "${product.name}": ${formatQty(product.stock)} available, ${formatQty(needed)} needed.`,
     [{ field: 'items', message: `Not enough stock for ${product.name}` }],
   );
 
-const PRODUCT_FIELDS = { name: 1, unit: 1, stock: 1, stockLevel: 1 };
+const PRODUCT_FIELDS = { name: 1, stock: 1, stockLevel: 1 };
 
 /**
  * Applies signed stock changes atomically and logs one stock movement per product.
@@ -101,12 +93,12 @@ export async function applyStockChanges(changes, { type, ref = {}, note = '', ct
   return updated;
 }
 
-/** Loads products by id (active or not) and checks unit rules. Returns a Map id → product. */
+/** Loads products by id (active or not). Returns a Map id → product. */
 export async function loadProducts(productIds, session, { activeOnly = false } = {}) {
   const ids = [...new Set(productIds.filter(Boolean).map(String))];
   if (!ids.length) return new Map();
   const filter = { _id: { $in: ids } };
-  const docs = await Product.find(filter).select('name unit stock isActive purchasePrice sellingPrice lastPurchaseAt').session(session).lean();
+  const docs = await Product.find(filter).select('name stock isActive purchasePrice sellingPrice lastPurchaseAt').session(session).lean();
   const map = new Map(docs.map((d) => [String(d._id), d]));
   for (const id of ids) {
     const product = map.get(id);

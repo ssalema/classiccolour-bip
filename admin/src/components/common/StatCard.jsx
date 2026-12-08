@@ -45,14 +45,16 @@ export function StatCard({ label, value, helper, icon: Icon, tone = 'primary', l
   );
 }
 
-/** Responsive grid for stat cards: 1 → 2 → 4 columns. */
-export function StatGrid({ children }) {
+/** Responsive grid for stat cards: 1 → 2 → 4 columns (`columns={5}`: 1 → 2 → 3 → 5). */
+export function StatGrid({ children, columns = 4 }) {
   return (
     <Box
       sx={{
         display: 'grid',
         gap: { xs: 1.5, sm: 2 },
-        gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' },
+        gridTemplateColumns: columns === 5
+          ? { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)', lg: 'repeat(5, minmax(0, 1fr))' }
+          : { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' },
         mb: 3,
       }}
     >

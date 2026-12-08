@@ -3,7 +3,7 @@ import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'rea
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Autocomplete, Box, Button, Card, Chip, CircularProgress, Divider, FormControlLabel, InputAdornment, MenuItem, Stack, Switch,
   TextField, Typography,
@@ -13,7 +13,7 @@ import { billApi, customerApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { useDebounce } from '../../hooks/useDebounce';
-import { appTime, now } from '../../utils/appTime';
+import { appTime, atCurrentTime, now } from '../../utils/appTime';
 import { formatCurrency } from '../../utils/format';
 import { applyServerErrors } from '../../utils/errors';
 import { newRequestId } from '../../utils/requestId';
@@ -28,8 +28,9 @@ import { CONTACT_PATTERN, PhoneField } from '../../components/common/PhoneField'
 import { UnsavedChangesDialog } from '../../components/common/UnsavedChangesDialog';
 import { CustomerSuggestField } from '../../components/common/CustomerSuggestField';
 import { FormActionBar, preventEnterSubmit } from '../../components/common/FormActionBar';
+import { CustomerFormDialog } from '../customers/CustomerFormDialog';
 import { BillItemsEditor, emptyItem } from './BillItemsEditor';
-import { computeTotals, isFractionalUnit, paymentBreakdown } from './billMath';
+import { computeTotals, paymentBreakdown } from './billMath';
 
 // ---------------------------------------------------------------- schema
 
@@ -47,7 +48,7 @@ const itemSchema = z
     product: z.string().nullable().optional(),
     productInfo: z.any().optional(),
     description: z.string().trim().min(1, 'Enter a description').max(200, 'Keep it under 200 characters'),
-    unit: z.string().optional(),
+    shadeNo: z.string().trim().max(40, 'Keep it under 40 characters').optional(),
     qty: numberText('Qty', { required: true }),
     rate: numberText('Rate', { required: true }),
     discountPercent: numberText('Discount', { max: 100 }),
@@ -56,10 +57,7 @@ const itemSchema = z
   })
   .superRefine((item, ctx) => {
     if (Number.isFinite(item.qty) && item.qty <= 0) ctx.addIssue({ code: 'custom', path: ['qty'], message: 'Qty must be more than 0' });
-    const unit = item.unit || item.productInfo?.unit;
-    if (unit === 'PCS' && Number.isFinite(item.qty) && !Number.isInteger(item.qty)) {
-      ctx.addIssue({ code: 'custom', path: ['qty'], message: 'Pieces must be a whole number' });
-    }
+    else if (Number.isFinite(item.qty) && !Number.isInteger(item.qty)) ctx.addIssue({ code: 'custom', path: ['qty'], message: 'Whole numbers only' });
   });
 
 const buildSchema = (isEdit) =>
@@ -68,18 +66,21 @@ const buildSchema = (isEdit) =>
       date: z.any().refine((d) => isEdit || (d && d.isValid?.()), 'Enter the bill date'),
       phone: isEdit ? z.string().optional() : z.string().trim().regex(CONTACT_PATTERN, 'Enter a valid 10-digit contact number'),
       name: z.string().trim().min(1, 'Enter the customer name').max(120),
-      address: z.string().trim().max(300),
+      siteAddress: z.string().trim().max(300),
       deliveryName: z.string().trim().max(80),
       deliveryPhone: z.string().trim().refine((v) => v === '' || CONTACT_PATTERN.test(v), 'Enter a valid 10-digit contact number'),
       items: z.array(itemSchema).min(1, 'Add at least one item').max(100, 'A bill can have at most 100 items'),
       extraDiscount: numberText('Extra discount'),
+      gstEnabled: z.boolean(),
+      gstPercent: numberText('GST %', { max: 100 }),
       notes: z.string().trim().max(300),
       payAmount: numberText('Amount received'),
       payMode: z.string(),
       useAdvance: z.boolean(),
     })
     .superRefine((v, ctx) => {
-      if (!isEdit && v.payAmount > 0 && !PAYMENT_MODES.includes(v.payMode)) {
+      if (v.gstEnabled && !(v.gstPercent > 0)) ctx.addIssue({ code: 'custom', path: ['gstPercent'], message: 'Enter the GST %' });
+      if (v.payAmount > 0 && !PAYMENT_MODES.includes(v.payMode)) {
         ctx.addIssue({ code: 'custom', path: ['payMode'], message: 'Choose a payment method' });
       }
     });
@@ -88,11 +89,13 @@ const blankForm = (phone = '') => ({
   date: now(),
   phone,
   name: '',
-  address: '',
+  siteAddress: '',
   deliveryName: '',
   deliveryPhone: '',
   items: [emptyItem()],
   extraDiscount: '',
+  gstEnabled: false,
+  gstPercent: '',
   notes: '',
   payAmount: '',
   payMode: 'cash',
@@ -106,7 +109,7 @@ function formFromBill(bill) {
     date: appTime(bill.date),
     phone: bill.customerPhone ?? '',
     name: bill.customerName ?? '',
-    address: bill.customerAddress ?? '',
+    siteAddress: bill.siteAddress ?? '',
     deliveryName: bill.deliveryPerson?.name ?? '',
     deliveryPhone: bill.deliveryPerson?.phone ?? '',
     items: (bill.items ?? []).map((i) => {
@@ -115,9 +118,9 @@ function formFromBill(bill) {
         _id: i._id,
         product: pid,
         // Enough for the picker to show the row; stock is known once a product is picked again.
-        productInfo: pid ? { _id: pid, name: i.description, unit: i.unit } : null,
+        productInfo: pid ? { _id: pid, name: i.description } : null,
         description: i.description ?? '',
-        unit: i.unit ?? '',
+        shadeNo: i.shadeNo ?? '',
         qty: i.qty ?? '',
         rate: i.rate ?? '',
         discountPercent: i.discountPercent || '',
@@ -126,45 +129,49 @@ function formFromBill(bill) {
       };
     }),
     extraDiscount: bill.extraDiscount || '',
+    gstEnabled: Boolean(bill.gst?.enabled),
+    gstPercent: bill.gst?.enabled ? bill.gst.percent : '',
     notes: bill.notes ?? '',
     payAmount: '',
     payMode: 'cash',
-    useAdvance: true,
+    // Editing never uses the advance unless asked: saving a correction shouldn't spend the customer's credit.
+    useAdvance: false,
   };
 }
 
 /** Chosen day + the current time in the app timezone, so the bill files under the right day everywhere. */
-const toBillDate = (day) => {
-  const at = now();
-  return now().date(1).year(day.year()).month(day.month()).date(day.date())
-    .hour(at.hour()).minute(at.minute()).second(at.second()).millisecond(0)
-    .toISOString();
-};
+const toBillDate = atCurrentTime;
 
 const toItemBody = (items, withIds) =>
   items.map((i) => ({
     ...(withIds && i._id ? { _id: i._id } : {}),
     ...(i.product ? { product: i.product } : {}),
     description: i.description.trim(),
-    qty: isFractionalUnit(i.unit || i.productInfo?.unit) ? Math.round(i.qty * 1000) / 1000 : i.qty,
+    shadeNo: (i.shadeNo ?? '').trim(),
+    qty: i.qty,
     rate: i.rate,
     discountPercent: i.discountPercent || 0,
   }));
 
+const gstBody = (v) => ({ enabled: v.gstEnabled, percent: v.gstEnabled ? v.gstPercent : 0 });
+
 // Server field paths -> form fields.
 const FIELD_MAP = {
+  'gst.percent': 'gstPercent',
   'customer.phone': 'phone',
   'customer.name': 'name',
   customerName: 'name',
-  'customer.address': 'address',
-  customerAddress: 'address',
+  siteAddress: 'siteAddress',
   'deliveryPerson.name': 'deliveryName',
   'deliveryPerson.phone': 'deliveryPhone',
   'payment.amount': 'payAmount',
   'payment.mode': 'payMode',
   'payment.useAdvance': 'useAdvance',
 };
-const mappedSetError = (setError) => (field, error) => setError(FIELD_MAP[field] ?? field, error);
+// `gstin` is not a bill field: the server sends it when a GST bill's customer has no GSTIN, and the customer form opens instead.
+const mappedSetError = (setError) => (field, error) => field !== 'gstin' && setError(FIELD_MAP[field] ?? field, error);
+const needsGstinError = (error) => (error?.response?.data?.errors ?? []).some((e) => e?.field === 'gstin');
+const GSTIN_NOTE = "A GST bill needs the customer's GSTIN. Add it to continue.";
 
 // ---------------------------------------------------------------- pieces
 
@@ -226,20 +233,27 @@ function DeliveryPersonFields({ control, register, setValue, errors }) {
 
 /** Live total for the save bar. */
 function SaveBarTotal({ control }) {
-  const [items, extraDiscount] = useWatch({ control, name: ['items', 'extraDiscount'] });
-  return <>Total <Box component="strong" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(computeTotals(items, extraDiscount).total)}</Box></>;
+  const [items, extraDiscount, gstEnabled, gstPercent] = useWatch({ control, name: ['items', 'extraDiscount', 'gstEnabled', 'gstPercent'] });
+  const { total } = computeTotals(items, extraDiscount, { gstEnabled, gstPercent });
+  return <>Total <Box component="strong" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(total)}</Box></>;
 }
 
-function TotalsPanel({ control, register, errors, isEdit, bill, customer }) {
-  const [items, extraDiscount, payAmount, useAdvance] = useWatch({ control, name: ['items', 'extraDiscount', 'payAmount', 'useAdvance'] });
-  const totals = computeTotals(items, extraDiscount);
+function TotalsPanel({ control, register, errors, isEdit, bill, customer, gstin, gstinMissing, onGstOn, onAddGstin }) {
+  const [items, extraDiscount, gstEnabled, gstPercent, payAmount, useAdvance] = useWatch({
+    control,
+    name: ['items', 'extraDiscount', 'gstEnabled', 'gstPercent', 'payAmount', 'useAdvance'],
+  });
+  const totals = computeTotals(items, extraDiscount, { gstEnabled, gstPercent });
   const advanceBalance = customer?.advanceBalance ?? 0;
-  const pay = paymentBreakdown({ total: totals.total, received: payAmount, advanceBalance, useAdvance: useAdvance && advanceBalance > 0 });
-
   // Editing: money already on the bill stays; anything over the new total moves to the customer's advance.
   const settled = isEdit ? (bill?.paidAmount ?? 0) + (bill?.advanceApplied ?? 0) : 0;
   const editDue = Math.max(0, totals.total - settled);
   const editExcess = Math.max(0, settled - totals.total);
+
+  // New bill: settle the whole total. Edit: settle only what is still pending after the change.
+  const dueNow = isEdit ? editDue : totals.total;
+  const canUseAdvance = advanceBalance > 0 && dueNow > 0;
+  const pay = paymentBreakdown({ total: dueNow, received: payAmount, advanceBalance, useAdvance: useAdvance && canUseAdvance });
 
   return (
     <Card sx={{ p: cardPadding, position: { lg: 'sticky' }, top: { lg: 88 }, display: 'grid', gap: 1.25 }}>
@@ -256,68 +270,113 @@ function TotalsPanel({ control, register, errors, isEdit, bill, customer }) {
         slotProps={{ input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> }, htmlInput: { step: 0.01, min: 0, inputMode: 'decimal' } }}
       />
       <Divider />
+      <Controller
+        name="gstEnabled"
+        control={control}
+        render={({ field }) => (
+          <FormControlLabel
+            sx={{ ml: 0, mr: 0, width: '100%', justifyContent: 'space-between' }}
+            labelPlacement="start"
+            label={<Typography variant="subtitle2">GST (CGST + SGST)</Typography>}
+            control={(
+              <Switch
+                checked={Boolean(field.value)}
+                onChange={(e) => {
+                  field.onChange(e.target.checked);
+                  if (e.target.checked) onGstOn();
+                }}
+              />
+            )}
+          />
+        )}
+      />
+      {gstEnabled && (
+        <>
+          {gstinMissing ? (
+            <Alert
+              severity="warning"
+              variant="outlined"
+              sx={{ py: 0, alignItems: 'center' }}
+              action={<Button color="inherit" size="small" onClick={onAddGstin}>Add GSTIN</Button>}
+            >
+              GST bills need the customer&apos;s GSTIN.
+            </Alert>
+          ) : gstin ? (
+            <Row label="Customer GSTIN" value={gstin} />
+          ) : null}
+          <TextField
+            label="GST %"
+            size="small"
+            type="number"
+            {...register('gstPercent')}
+            error={Boolean(errors.gstPercent)}
+            helperText={errors.gstPercent?.message ?? 'Split equally into CGST and SGST'}
+            slotProps={{ input: { endAdornment: <InputAdornment position="end">%</InputAdornment> }, htmlInput: { step: 0.01, min: 0, max: 100, inputMode: 'decimal' } }}
+          />
+          <Row label={`CGST (${totals.gstHalf}%)`} value={formatCurrency(totals.cgst)} />
+          <Row label={`SGST (${totals.gstHalf}%)`} value={formatCurrency(totals.sgst)} />
+        </>
+      )}
+      <Divider />
       <Row label="Total" value={formatCurrency(totals.total)} strong sx={{ '& p': { fontSize: '1.05rem' } }} />
 
-      {isEdit ? (
+      {isEdit && (
         <>
           <Divider />
           <Row label="Already paid" value={formatCurrency(settled)} />
-          <Row label="Due" value={formatCurrency(editDue)} tone={editDue > 0 ? 'error.main' : 'success.main'} />
           {editExcess > 0 && (
             <Alert severity="info" variant="outlined" sx={{ py: 0 }}>
               {formatCurrency(editExcess)} paid over the new total will be added to the customer&apos;s advance.
             </Alert>
           )}
         </>
-      ) : (
-        <>
-          <Divider />
-          <SectionHeader title="Payment" sx={{ mb: 0 }} />
-          {advanceBalance > 0 && (
-            <Controller
-              name="useAdvance"
-              control={control}
-              render={({ field }) => (
-                <FormControlLabel
-                  sx={{ mr: 0 }}
-                  control={<Switch checked={Boolean(field.value)} onChange={(e) => field.onChange(e.target.checked)} />}
-                  label={<Typography variant="body2">Use advance balance ({formatCurrency(advanceBalance)} available)</Typography>}
-                />
-              )}
+      )}
+
+      <Divider />
+      <SectionHeader title="Payment" sx={{ mb: 0 }} />
+      {canUseAdvance && (
+        <Controller
+          name="useAdvance"
+          control={control}
+          render={({ field }) => (
+            <FormControlLabel
+              sx={{ mr: 0 }}
+              control={<Switch checked={Boolean(field.value)} onChange={(e) => field.onChange(e.target.checked)} />}
+              label={<Typography variant="body2">Use advance balance ({formatCurrency(advanceBalance)} available)</Typography>}
             />
           )}
-          <Stack direction={{ xs: 'column', sm: 'row', lg: 'column', xl: 'row' }} spacing={1.5}>
-            <TextField
-              label="Amount received"
-              size="small"
-              type="number"
-              fullWidth
-              {...register('payAmount')}
-              error={Boolean(errors.payAmount)}
-              helperText={errors.payAmount?.message}
-              slotProps={{ input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> }, htmlInput: { step: 0.01, min: 0, inputMode: 'decimal' } }}
-            />
-            <Controller
-              name="payMode"
-              control={control}
-              render={({ field }) => (
-                <TextField select label="Mode" size="small" fullWidth {...field} error={Boolean(errors.payMode)} helperText={errors.payMode?.message}>
-                  {PAYMENT_MODES.map((m) => <MenuItem key={m} value={m}>{PAYMENT_MODE_LABELS[m]}</MenuItem>)}
-                </TextField>
-              )}
-            />
-          </Stack>
-          <Box sx={{ display: 'grid', gap: 0.75, bgcolor: 'surface.muted', borderRadius: radius.md, p: 1.5 }}>
-            {pay.advanceApplied > 0 && <Row label="Advance applied" value={formatCurrency(pay.advanceApplied)} />}
-            <Row label="Cash applied" value={formatCurrency(pay.cashApplied)} />
-            <Row label="Due" value={formatCurrency(pay.balanceDue)} strong tone={pay.balanceDue > 0 ? 'error.main' : 'success.main'} />
-          </Box>
-          {pay.toAdvance > 0 && (
-            <Alert severity="info" variant="outlined" icon={<Wallet size={18} />} sx={{ py: 0 }}>
-              {formatCurrency(pay.toAdvance)} will be added to the customer&apos;s advance.
-            </Alert>
+        />
+      )}
+      <Stack direction={{ xs: 'column', sm: 'row', lg: 'column', xl: 'row' }} spacing={1.5}>
+        <TextField
+          label="Amount received"
+          size="small"
+          type="number"
+          fullWidth
+          {...register('payAmount')}
+          error={Boolean(errors.payAmount)}
+          helperText={errors.payAmount?.message}
+          slotProps={{ input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> }, htmlInput: { step: 0.01, min: 0, inputMode: 'decimal' } }}
+        />
+        <Controller
+          name="payMode"
+          control={control}
+          render={({ field }) => (
+            <TextField select label="Mode" size="small" fullWidth {...field} error={Boolean(errors.payMode)} helperText={errors.payMode?.message}>
+              {PAYMENT_MODES.map((m) => <MenuItem key={m} value={m}>{PAYMENT_MODE_LABELS[m]}</MenuItem>)}
+            </TextField>
           )}
-        </>
+        />
+      </Stack>
+      <Box sx={{ display: 'grid', gap: 0.75, bgcolor: 'surface.muted', borderRadius: radius.md, p: 1.5 }}>
+        {pay.advanceApplied > 0 && <Row label="Advance applied" value={formatCurrency(pay.advanceApplied)} />}
+        <Row label="Paid now" value={formatCurrency(pay.cashApplied)} />
+        <Row label="Pending" value={formatCurrency(pay.balanceDue)} strong tone={pay.balanceDue > 0 ? 'error.main' : 'success.main'} />
+      </Box>
+      {pay.toAdvance > 0 && (
+        <Alert severity="info" variant="outlined" icon={<Wallet size={18} />} sx={{ py: 0 }}>
+          {formatCurrency(pay.toAdvance)} will be added to the customer&apos;s advance.
+        </Alert>
       )}
     </Card>
   );
@@ -350,14 +409,25 @@ export default function BillEditorPage() {
   });
   const bill = billQuery.data;
 
-  useEffect(() => {
-    if (!bill || loadedVersion.current === bill.updatedAt) return;
-    loadedVersion.current = bill.updatedAt;
+  const loadBill = (latest) => {
+    loadedVersion.current = latest.updatedAt;
     // A new version of the bill is a new edit.
     requestId.current = newRequestId();
-    reset(formFromBill(bill));
+    reset(formFromBill(latest));
     setConflict(false);
-  }, [bill, reset]);
+  };
+
+  useEffect(() => {
+    if (!bill || loadedVersion.current === bill.updatedAt) return;
+    // A newer version arrived in the background (e.g. on reconnect) while there are unsaved edits:
+    // keep them and warn, instead of wiping them silently.
+    if (loadedVersion.current && isDirty) {
+      setConflict(true);
+      return;
+    }
+    loadBill(bill);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bill]);
 
   // ---- create: bill number for the chosen date
   const date = useWatch({ control, name: 'date' });
@@ -386,18 +456,71 @@ export default function BillEditorPage() {
     filledFor.current = phone;
     const found = lookup.data;
     if (!found) return;
-    const { name, address } = getValues();
+    const { name } = getValues();
     if (!name.trim() || name !== found.name) setValue('name', found.name ?? '', { shouldDirty: true, shouldValidate: Boolean(errors.name) });
-    if (!address.trim()) setValue('address', found.address ?? '', { shouldDirty: true });
     setValue('useAdvance', (found.advanceBalance ?? 0) > 0, { shouldDirty: false });
   }, [isEdit, validPhone, lookup.isSuccess, lookup.data, phone, getValues, setValue, errors.name]);
 
-  // Picking a suggested customer (by name or number) fills their number, name and address.
+  // Picking a suggested customer (by name or number) fills their number and name. The site address is per bill.
   const pickCustomer = (c) => {
     const opts = { shouldDirty: true, shouldValidate: true };
     setValue('phone', c.phone ?? '', opts);
     setValue('name', c.name ?? '', opts);
-    if (c.address) setValue('address', c.address, { shouldDirty: true });
+  };
+
+  // ---- GST bills need the customer's GSTIN: missing, the customer form opens to add it.
+  const queryClient = useQueryClient();
+  const [gstinFor, setGstinFor] = useState(null); // the customer in the form; null = closed
+  const saveAfterGstin = useRef(false);
+  const customerKnown = isEdit || (validPhone && lookup.isSuccess);
+  const gstin = customer?.gstin ?? '';
+  const gstinMissing = !gstin && (isEdit || !validPhone || lookup.isSuccess);
+
+  // Latest account (a save may have just added the GSTIN), or a new customer from what is typed.
+  const customerForForm = () => {
+    if (isEdit) {
+      return queryClient.getQueryData(queryKeys.bills.detail(id))?.customerAccount ?? { name: getValues('name'), phone: bill?.customerPhone ?? '' };
+    }
+    return lookup.data ?? { name: getValues('name').trim(), phone: getValues('phone') };
+  };
+  const openGstinForm = (thenSave = false) => {
+    saveAfterGstin.current = thenSave;
+    setGstinFor(customerForForm());
+  };
+
+  const onGstinSaved = (saved) => {
+    if (!saved?._id) return;
+    if (isEdit) {
+      queryClient.setQueryData(queryKeys.bills.detail(id), (old) => old && { ...old, customerAccount: { ...old.customerAccount, ...saved } });
+    } else {
+      pickCustomer(saved);
+      queryClient.setQueryData(queryKeys.customers.lookup(getValues('phone')), (old) => ({ ...old, ...saved }));
+    }
+    if (saveAfterGstin.current) {
+      saveAfterGstin.current = false;
+      submit();
+    }
+  };
+
+  /** Customer has a GSTIN, or we could not check (the server checks again). */
+  const hasGstinForSave = async (values) => {
+    const account = isEdit
+      ? queryClient.getQueryData(queryKeys.bills.detail(id))?.customerAccount
+      : await queryClient
+        .fetchQuery({
+          queryKey: queryKeys.customers.lookup(values.phone),
+          queryFn: () => customerApi.lookup(values.phone).then((r) => r.data ?? null),
+          staleTime: 30_000,
+        })
+        .catch(() => undefined);
+    return account === undefined || Boolean(account?.gstin);
+  };
+
+  // Money taken while editing: sent only when there is something to settle or a cash amount.
+  const editPayment = (values) => {
+    const useAdv = Boolean(values.useAdvance) && (customer?.advanceBalance ?? 0) > 0;
+    if (!(values.payAmount > 0) && !useAdv) return {};
+    return { payment: { amount: values.payAmount || 0, ...(values.payAmount > 0 ? { mode: values.payMode } : {}), useAdvance: useAdv } };
   };
 
   const mutation = useApiMutation(
@@ -405,11 +528,13 @@ export default function BillEditorPage() {
       if (isEdit) {
         return billApi.update(id, {
           customerName: values.name,
-          customerAddress: values.address,
+          siteAddress: values.siteAddress,
           deliveryPerson: { name: values.deliveryName, phone: values.deliveryPhone },
           items: toItemBody(values.items, true),
           extraDiscount: values.extraDiscount,
+          gst: gstBody(values),
           notes: values.notes,
+          ...editPayment(values),
           updatedAt: bill.updatedAt,
           requestId: requestId.current,
         });
@@ -417,10 +542,12 @@ export default function BillEditorPage() {
       const totals = computeTotals(values.items, values.extraDiscount);
       return billApi.create({
         date: toBillDate(values.date),
-        customer: { phone: values.phone, name: values.name, address: values.address },
+        customer: { phone: values.phone, name: values.name },
+        siteAddress: values.siteAddress,
         deliveryPerson: { name: values.deliveryName, phone: values.deliveryPhone },
         items: toItemBody(values.items, false),
         extraDiscount: Math.min(values.extraDiscount, totals.net),
+        gst: gstBody(values),
         notes: values.notes,
         payment: {
           amount: values.payAmount,
@@ -443,13 +570,17 @@ export default function BillEditorPage() {
     },
   );
 
-  const submit = handleSubmit(
-    (values) =>
-      mutation.mutateAsync(values).catch((error) => {
-        if (error?.response?.status === 409) setConflict(true);
-        applyServerErrors(error, mappedSetError(setError));
-      }),
-  );
+  const submit = handleSubmit(async (values) => {
+    if (values.gstEnabled && !(await hasGstinForSave(values))) {
+      openGstinForm(true);
+      return;
+    }
+    await mutation.mutateAsync(values).catch((error) => {
+      if (error?.response?.status === 409) setConflict(true);
+      if (needsGstinError(error)) openGstinForm(true);
+      applyServerErrors(error, mappedSetError(setError));
+    });
+  });
 
   const crumbs = [
     { label: 'Bills', to: ROUTES.BILLS },
@@ -475,6 +606,7 @@ export default function BillEditorPage() {
   const advance = customer?.advanceBalance ?? 0;
 
   return (
+    <>
     <Box component="form" noValidate onSubmit={submit} onKeyDown={preventEnterSubmit}>
       <PageHeader
         title={isEdit ? `Edit ${bill.billNo}` : 'New bill'}
@@ -487,7 +619,7 @@ export default function BillEditorPage() {
           severity="warning"
           sx={{ mb: 2 }}
           action={(
-            <Button color="inherit" size="small" onClick={() => { loadedVersion.current = null; billQuery.refetch(); }}>
+            <Button color="inherit" size="small" onClick={() => billQuery.refetch().then(({ data }) => data && loadBill(data))}>
               Reload bill
             </Button>
           )}
@@ -574,19 +706,20 @@ export default function BillEditorPage() {
               )}
               <DeliveryPersonFields control={control} register={register} setValue={setValue} errors={errors} />
               <TextField
-                label="Address"
+                label="Site address"
+                placeholder="Where the goods will be used"
                 size="small"
                 multiline
                 maxRows={3}
-                {...register('address')}
-                error={Boolean(errors.address)}
-                helperText={errors.address?.message}
+                {...register('siteAddress')}
+                error={Boolean(errors.siteAddress)}
+                helperText={errors.siteAddress?.message}
                 sx={{ gridColumn: { sm: '1 / -1' } }}
               />
               {customer && (advance > 0 || outstanding > 0) && (
                 <Stack direction="row" spacing={1} sx={{ gridColumn: { sm: '1 / -1' }, flexWrap: 'wrap', rowGap: 1 }}>
                   {advance > 0 && <Chip color="secondary" variant="outlined" label={`Advance ${formatCurrency(advance)}`} />}
-                  {outstanding > 0 && <Chip color="error" variant="outlined" label={`Due ${formatCurrency(outstanding)}`} />}
+                  {outstanding > 0 && <Chip color="error" variant="outlined" label={`Pending ${formatCurrency(outstanding)}`} />}
                 </Stack>
               )}
             </Box>
@@ -618,6 +751,10 @@ export default function BillEditorPage() {
           isEdit={isEdit}
           bill={bill}
           customer={customer}
+          gstin={gstin}
+          gstinMissing={gstinMissing}
+          onGstOn={() => customerKnown && !gstin && openGstinForm()}
+          onAddGstin={() => openGstinForm()}
         />
       </Box>
 
@@ -630,5 +767,16 @@ export default function BillEditorPage() {
 
       <UnsavedChangesDialog when={isDirty && !mutation.isPending} />
     </Box>
+
+    {/* Outside the bill form, so its submit and Enter key stay in the dialog. */}
+    <CustomerFormDialog
+      open={Boolean(gstinFor)}
+      customer={gstinFor}
+      gstinRequired
+      note={GSTIN_NOTE}
+      onClose={() => setGstinFor(null)}
+      onSaved={onGstinSaved}
+    />
+    </>
   );
 }

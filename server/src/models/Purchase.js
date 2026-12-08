@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { PAYMENT_STATUS, UNIT_VALUES } from '../constants/index.js';
+import { PAYMENT_STATUS } from '../constants/index.js';
 import { actorFields, historySchema } from './shared.js';
 
 const { ObjectId } = mongoose.Schema.Types;
@@ -8,11 +8,25 @@ const { ObjectId } = mongoose.Schema.Types;
 const purchaseItemSchema = new mongoose.Schema({
   product: { type: ObjectId, ref: 'Product', required: true },
   productName: { type: String, required: true, trim: true, maxlength: 150 },
-  unit: { type: String, enum: UNIT_VALUES, required: true },
   qty: { type: Number, required: true, min: 0 },
   rate: { type: Number, required: true, min: 0 },
+  discountPercent: { type: Number, min: 0, max: 100, default: 0 },
+  // Unit cost after the row discount, before GST: what the stock is valued at.
+  netRate: { type: Number, min: 0 },
+  // qty × rate less the row discount.
   amount: { type: Number, required: true, min: 0 },
 });
+
+/** CGST + SGST charged on the purchase, on the amount after discounts. Off on older purchases. */
+const gstSchema = new mongoose.Schema({
+  enabled: { type: Boolean, default: false },
+  // Total rate; CGST and SGST are half each.
+  percent: { type: Number, min: 0, max: 100, default: 0 },
+  cgstPercent: { type: Number, min: 0, max: 100, default: 0 },
+  sgstPercent: { type: Number, min: 0, max: 100, default: 0 },
+  cgst: { type: Number, min: 0, default: 0 },
+  sgst: { type: Number, min: 0, default: 0 },
+}, { _id: false });
 
 const purchaseSchema = new mongoose.Schema(
   {
@@ -30,6 +44,11 @@ const purchaseSchema = new mongoose.Schema(
       type: [purchaseItemSchema],
       validate: [(v) => Array.isArray(v) && v.length > 0, 'At least one item is required'],
     },
+    // Gross value (qty × rate) and the row discounts taken off it.
+    subtotal: { type: Number, min: 0 },
+    discount: { type: Number, min: 0, default: 0 },
+    gst: { type: gstSchema, default: () => ({}) },
+    // subtotal − discount + CGST + SGST.
     total: { type: Number, required: true, min: 0 },
     paidAmount: { type: Number, default: 0, min: 0 },
     balanceDue: { type: Number, default: 0, min: 0 },

@@ -10,8 +10,9 @@ import { StockChip } from './StatusChip';
 /**
  * Searchable product picker for bill and purchase rows. `value` is a product object or null.
  * `freeSolo` lets the bill editor type any description; onInputChange gets the text.
+ * `placeholder` overrides the default hint.
  */
-export function ProductPicker({ value, onChange, onInputChange, inputValue, label = 'Product', error, helperText, freeSolo = false, priceField = 'sellingPrice', size = 'small', autoFocus, sx }) {
+export function ProductPicker({ value, onChange, onInputChange, inputValue, label = 'Product', error, helperText, freeSolo = false, priceField = 'sellingPrice', size = 'small', autoFocus, placeholder, sx }) {
   const [text, setText] = useState('');
   const search = useDebounce(freeSolo ? (inputValue ?? '') : text, 250);
   const { data, isFetching } = useQuery({
@@ -42,14 +43,14 @@ export function ProductPicker({ value, onChange, onInputChange, inputValue, labe
           <Box sx={{ minWidth: 0 }}>
             <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>{o.name}</Typography>
             <Typography variant="caption" color="text.secondary">
-              {formatNumber(o.stock)} {o.unit} in stock · {formatCurrency(o[priceField])}/{o.unit}
+              {formatNumber(o.stock)} in stock · {formatCurrency(o[priceField])} each
             </Typography>
           </Box>
           {o.stockLevel !== 'ok' && <StockChip level={o.stockLevel} />}
         </Box>
       )}
       renderInput={(params) => (
-        <TextField {...params} label={label} autoFocus={autoFocus} error={error} helperText={helperText} placeholder={freeSolo ? 'Product or any description' : 'Search product'} />
+        <TextField {...params} label={label} autoFocus={autoFocus} error={error} helperText={helperText} placeholder={placeholder ?? (freeSolo ? 'Product or any description' : 'Search product')} />
       )}
       noOptionsText={search ? 'No matching product' : 'Type to search'}
     />

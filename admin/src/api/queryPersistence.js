@@ -8,9 +8,13 @@ const SAVE_DELAY_MS = 1000;
 // Keep only the latest queries: each page/filter adds one, and saving runs on the main thread.
 const MAX_PERSISTED_QUERIES = 30;
 
-// Settings have their own localStorage copy; the next bill number must always be fresh.
+// Settings have their own localStorage copy; the next bill number must always be fresh; ledger
+// reports can be very large and are always rebuilt from the latest transactions.
 const shouldPersist = (query) =>
-  defaultShouldDehydrateQuery(query) && query.queryKey[0] !== 'settings' && query.queryKey[1] !== 'next-number';
+  defaultShouldDehydrateQuery(query)
+  && query.queryKey[0] !== 'settings'
+  && query.queryKey[1] !== 'next-number'
+  && !(query.queryKey[0] === 'ledgers' && query.queryKey[1] === 'report');
 
 export function clearPersistedQueries() {
   try {

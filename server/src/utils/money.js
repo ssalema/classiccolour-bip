@@ -3,7 +3,7 @@ export function roundMoney(value) {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 }
 
-/** Rounds a quantity to 3 decimals (litres / kilograms). */
+/** Rounds a quantity to 3 decimals. */
 export function roundQty(value) {
   return Math.round((Number(value) + Number.EPSILON) * 1000) / 1000;
 }

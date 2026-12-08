@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
-  Box, Button, Card, Chip, Link, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs,
+  Box, Button, Card, Chip, Link, ListItemIcon, Menu, MenuItem, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs,
   Typography,
 } from '@mui/material';
 import {
-  AlertTriangle, ArrowRightLeft, Boxes, History, IndianRupee, Pencil, SlidersHorizontal, Tag, Trash2, Wallet,
+  AlertTriangle, ArrowRightLeft, Boxes, EllipsisVertical, History, IndianRupee, Pencil, SlidersHorizontal, Tag, Trash2, Wallet,
 } from 'lucide-react';
 import { productApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
@@ -15,6 +15,7 @@ import { PageError } from '../../components/common/PageError';
 import { StatCard, StatGrid } from '../../components/common/StatCard';
 import { StockChip } from '../../components/common/StatusChip';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { ActionIconButton } from '../../components/common/ActionIconButton';
 import { PaginationBar } from '../../components/common/PaginationBar';
 import { DetailPageSkeleton } from '../../components/common/Skeletons';
 import { EmptyState, ErrorState, TableMessageRow, TableSkeletonRows } from '../../components/common/TableStates';
@@ -54,7 +55,7 @@ function DateTimeCell({ value }) {
   );
 }
 
-function MovementsTable({ productId, unit }) {
+function MovementsTable({ productId }) {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(HISTORY_LIMIT);
   const params = { page, limit };
@@ -74,8 +75,8 @@ function MovementsTable({ productId, unit }) {
               <TableCell>Date</TableCell>
               <TableCell>Type</TableCell>
               <TableCell>Reference</TableCell>
-              <TableCell align="right">Change</TableCell>
-              <TableCell align="right">Balance</TableCell>
+              <TableCell align="right">Used</TableCell>
+              <TableCell align="right">Available</TableCell>
               <TableCell align="right">Unit cost</TableCell>
               <TableCell>Note</TableCell>
               <TableCell>By</TableCell>
@@ -94,9 +95,9 @@ function MovementsTable({ productId, unit }) {
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{MOVEMENT_LABELS[m.type] ?? m.type}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{refLink(m.ref)}</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 600, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', color: m.qty >= 0 ? 'success.main' : 'error.main' }}>
-                  {m.qty > 0 ? '+' : '−'}{formatQty(Math.abs(m.qty))} {unit}
+                  {m.qty > 0 ? '+' : '−'}{formatQty(Math.abs(m.qty))}
                 </TableCell>
-                <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{formatQty(m.balanceAfter)} {unit}</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{formatQty(m.balanceAfter)}</TableCell>
                 <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{m.unitCost != null ? formatCurrency(m.unitCost) : EMPTY_VALUE}</TableCell>
                 <TableCell sx={{ maxWidth: 240 }}><Typography variant="body2" noWrap title={m.note}>{m.note || 'NA'}</Typography></TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{m.byName || 'NA'}</TableCell>
@@ -178,6 +179,8 @@ export default function ProductDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState(null);
+  const closeMenu = () => setMenuAnchor(null);
 
   const { data: product, isLoading, error, refetch } = useQuery({
     queryKey: queryKeys.products.detail(id),
@@ -223,19 +226,36 @@ export default function ProductDetailPage() {
         }
         actions={
           <>
-            {canManage && <Button variant="outlined" color="error" startIcon={<Trash2 size={18} />} onClick={() => setDeleteOpen(true)}>Delete</Button>}
-            {canManage && <Button variant="outlined" startIcon={<Pencil size={18} />} onClick={() => setEditOpen(true)}>Edit</Button>}
             {can(P.STOCK_ADJUST) && (
               <Button variant="contained" startIcon={<SlidersHorizontal size={18} />} onClick={() => setAdjustOpen(true)}>Adjust stock</Button>
+            )}
+            {can(P.LEDGERS_VIEW) && (
+              <Button variant="outlined" startIcon={<BookOpenText size={18} />} component={RouterLink} to={ROUTES.ledgerFor('stock', id)}>
+                Stock ledger
+              </Button>
+            )}
+            {canManage && (
+              <ActionIconButton title="More actions" size="md" aria-haspopup="menu" aria-expanded={menuAnchor ? 'true' : undefined} onClick={(e) => setMenuAnchor(e.currentTarget)}>
+                <EllipsisVertical size={18} />
+              </ActionIconButton>
             )}
           </>
         }
       />
 
+      <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={closeMenu} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+        <MenuItem onClick={() => { closeMenu(); setEditOpen(true); }}>
+          <ListItemIcon><Pencil size={18} /></ListItemIcon>Edit
+        </MenuItem>
+        <MenuItem onClick={() => { closeMenu(); setDeleteOpen(true); }} sx={{ color: 'error.main' }}>
+          <ListItemIcon sx={{ color: 'inherit' }}><Trash2 size={18} /></ListItemIcon>Delete
+        </MenuItem>
+      </Menu>
+
       <StatGrid>
-        <StatCard label="Stock in hand" value={`${formatQty(product.stock)} ${product.unit}`} helper={`Low-stock alert at ${formatQty(product.lowStockThreshold)} ${product.unit}`} icon={Boxes} tone={product.stockLevel === 'out' ? 'error' : product.stockLevel === 'low' ? 'warning' : 'primary'} />
+        <StatCard label="Stock in hand" value={formatQty(product.stock)} helper={`Low-stock alert at ${formatQty(product.lowStockThreshold)}`} icon={Boxes} tone={product.stockLevel === 'out' ? 'error' : product.stockLevel === 'low' ? 'warning' : 'primary'} />
         <StatCard label="Purchase price" value={formatCurrency(product.purchasePrice)} helper={product.lastPurchaseAt ? `Last purchase: ${formatDate(product.lastPurchaseAt)}` : 'No purchase yet'} icon={Wallet} />
-        <StatCard label="Selling price" value={formatCurrency(product.sellingPrice)} helper={`Margin ${formatCurrency(margin)} per ${product.unit}`} icon={Tag} tone="secondary" />
+        <StatCard label="Selling price" value={formatCurrency(product.sellingPrice)} helper={`Margin ${formatCurrency(margin)} each`} icon={Tag} tone="secondary" />
         <StatCard label="Stock value" value={formatCurrency(stockValue)} helper="At latest purchase cost" icon={IndianRupee} tone="info" />
       </StatGrid>
 
@@ -245,7 +265,7 @@ export default function ProductDetailPage() {
             <Tab value="movements" label="Stock movements" icon={<ArrowRightLeft size={16} />} iconPosition="start" sx={{ minHeight: 52 }} />
             <Tab value="prices" label="Price history" icon={<History size={16} />} iconPosition="start" sx={{ minHeight: 52 }} />
           </Tabs>
-          {tab === 'movements' ? <MovementsTable productId={id} unit={product.unit} /> : <PriceHistoryTable productId={id} />}
+          {tab === 'movements' ? <MovementsTable productId={id} /> : <PriceHistoryTable productId={id} />}
         </Card>
       </Box>
 

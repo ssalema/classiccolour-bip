@@ -12,6 +12,7 @@ import { useClampPage } from '../../hooks/useUrlState';
 import { formatCurrency, formatDate, formatDateTime, formatPhone, formatTimeRemaining } from '../../utils/format';
 import { BILL_RETENTION_DAYS, ROUTES } from '../../config/constants';
 import { cardPadding } from '../../theme/theme';
+import { DocNumberCell } from '../../components/common/DocNumberCell';
 import { PageHeader } from '../../components/common/PageHeader';
 import { SearchField } from '../../components/common/SearchField';
 import { PaginationBar } from '../../components/common/PaginationBar';
@@ -151,7 +152,7 @@ export default function BillRecycleBinPage() {
       render: rowCheckbox,
       sx: { width: 56, py: 0 },
     },
-    { key: 'billNo', label: 'Bill no.', sx: { fontWeight: 600, color: 'primary.main', whiteSpace: 'nowrap' } },
+    { key: 'billNo', label: 'Bill no.', render: (b) => <DocNumberCell number={b.billNo} gst={b.gst} /> },
     { key: 'date', label: 'Date', render: (b) => formatDate(b.date), sx: { whiteSpace: 'nowrap' } },
     {
       key: 'customer',

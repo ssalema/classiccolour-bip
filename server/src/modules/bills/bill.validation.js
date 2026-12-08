@@ -25,6 +25,7 @@ const itemSchema = z.object({
   // Optional: a row without a product is free text and does not touch stock.
   product: optionalObjectId,
   description: requiredString('Description', 200),
+  shadeNo: optionalString(40),
   qty: quantity('Qty'),
   rate: money('Rate'),
   discountPercent: percent('Discount').default(0),
@@ -56,25 +57,48 @@ const paymentSchema = z
   .refine((p) => p.amount === 0 || Boolean(p.mode), { path: ['mode'], message: 'Choose a payment method' })
   .default({ amount: 0, useAdvance: true });
 
+// Total GST rate, charged as half CGST and half SGST on the amount after discounts.
+const gstSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    percent: percent('GST').default(0),
+  })
+  .refine((g) => !g.enabled || g.percent > 0, { path: ['percent'], message: 'Enter the GST %' });
+
 export const createBillSchema = z.object({
   date: pastDate('Bill date'),
   customer: customerSchema,
+  siteAddress: optionalString(300),
   deliveryPerson: deliverySchema,
   items: itemsSchema,
   extraDiscount: money('Extra discount').default(0),
+  gst: gstSchema.default({ enabled: false, percent: 0 }),
   notes: optionalString(300),
   payment: paymentSchema,
   requestId,
 });
 
-/** Number, date and customer are fixed once saved; the customer's name and address on the bill can be corrected. */
+/** Number, date and customer are fixed once saved; the customer's name and the site address on the bill can be corrected. */
 export const updateBillSchema = z.object({
   customerName: requiredString('Customer name', 120),
-  customerAddress: optionalString(300),
+  // Left out: the bill keeps the customer address it was saved with.
+  customerAddress: optionalString(300).optional(),
+  siteAddress: optionalString(300),
   deliveryPerson: deliverySchema,
   items: itemsSchema,
   extraDiscount: money('Extra discount').default(0),
+  // Left out: the bill keeps the GST it was saved with.
+  gst: gstSchema.optional(),
   notes: optionalString(300),
+  // Money received while editing; settled after the edit like "Record payment". Optional.
+  payment: z
+    .object({
+      amount: money('Amount received').default(0),
+      mode: z.preprocess((v) => (v === '' || v === null ? undefined : v), paymentMode.optional()),
+      useAdvance: z.boolean().default(false),
+    })
+    .refine((p) => p.amount === 0 || Boolean(p.mode), { path: ['mode'], message: 'Choose a payment method' })
+    .optional(),
   updatedAt: versionField,
   requestId,
 });
@@ -84,6 +108,7 @@ export const billPaymentSchema = z
     amount: money('Amount').default(0),
     mode: z.preprocess((v) => (v === '' || v === null ? undefined : v), paymentMode.optional()),
     useAdvance: z.boolean().default(false),
+    date: pastDate('Payment date').optional(),
     note: optionalString(300),
     requestId,
   })

@@ -26,7 +26,7 @@ function normalizeBill(bill) {
     .filter((i) => String(i.description ?? '').trim())
     .map((i) => ({
       description: i.description,
-      unit: i.unit ?? '',
+      shadeNo: String(i.shadeNo ?? '').trim(),
       qty: Number(i.qty) || 0,
       rate: Number(i.rate) || 0,
       discountPercent: Number(i.discountPercent) || 0,
@@ -35,18 +35,24 @@ function normalizeBill(bill) {
   const subtotal = bill.subtotal ?? roundMoney(items.reduce((t, i) => t + i.qty * i.rate, 0));
   const net = roundMoney(items.reduce((t, i) => t + i.amount, 0));
   const extraDiscount = Number(bill.extraDiscount) || 0;
-  const total = bill.total ?? roundMoney(Math.max(0, net - extraDiscount));
+  const gst = bill.gst?.enabled ? bill.gst : null;
+  const total = bill.total ?? roundMoney(Math.max(0, net - extraDiscount) + (gst ? gst.cgst + gst.sgst : 0));
   return {
     billNo: bill.billNo ?? '',
     date: bill.date,
     customerName: bill.customerName ?? bill.customer?.name ?? '',
     customerPhone: bill.customerPhone ?? bill.customer?.phone ?? '',
-    customerAddress: bill.customerAddress ?? bill.customer?.address ?? '',
+    // Only bills that charge GST show the customer's GSTIN.
+    customerGstin: bill.gst?.enabled ? bill.customerGstin ?? '' : '',
+    siteAddress: bill.siteAddress ?? '',
     deliveryName: bill.deliveryPerson?.name ?? '',
     deliveryPhone: bill.deliveryPerson?.phone ?? '',
     items,
+    // The Shade No. column prints only when some item has one; decided per bill so every page matches.
+    hasShade: items.some((i) => i.shadeNo),
     subtotal,
     discount: roundMoney(subtotal - net + extraDiscount),
+    gst,
     total,
     paidAmount: Number(bill.paidAmount) || 0,
     advanceApplied: Number(bill.advanceApplied) || 0,
@@ -136,32 +142,23 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                 <span className="bl-label">Date:</span>
                 <span className="bl-value">{formatChallanDate(data.date) || 'NA'}</span>
               </div>
-              <div className="bl-meta-row">
-                <span className="bl-label">Customer:</span>
-                <span className="bl-value">{data.customerName || 'NA'}</span>
-              </div>
-              <div className="bl-meta-row bl-right">
-                <span className="bl-label">Contact:</span>
-                <span className="bl-value">{formatPhone(data.customerPhone) || 'NA'}</span>
-              </div>
-              {(data.deliveryName || data.deliveryPhone) && (
-                <>
-                  <div className="bl-meta-row">
-                    <span className="bl-label">Delivery person:</span>
-                    <span className="bl-value">{data.deliveryName || 'NA'}</span>
+              {/* One flowing list: left column, right column, left… so an optional field leaves no gap. */}
+              {[
+                ['Customer', data.customerName || 'NA'],
+                ['Contact', formatPhone(data.customerPhone) || 'NA'],
+                data.customerGstin && ['GSTIN', data.customerGstin],
+                (data.deliveryName || data.deliveryPhone) && ['Delivery person', data.deliveryName || 'NA'],
+                (data.deliveryName || data.deliveryPhone) && ['Delivery contact', formatPhone(data.deliveryPhone) || 'NA'],
+                // Can be long: capped so it wraps instead of widening the right column.
+                data.siteAddress && ['Site address', data.siteAddress, { maxWidth: '95mm', justifySelf: 'end' }],
+              ]
+                .filter(Boolean)
+                .map(([label, value, style], i) => (
+                  <div key={label} className={i % 2 ? 'bl-meta-row bl-right' : 'bl-meta-row'} style={i % 2 ? style : undefined}>
+                    <span className="bl-label">{label}:</span>
+                    <span className="bl-value">{value}</span>
                   </div>
-                  <div className="bl-meta-row bl-right">
-                    <span className="bl-label">Delivery contact:</span>
-                    <span className="bl-value">{formatPhone(data.deliveryPhone) || 'NA'}</span>
-                  </div>
-                </>
-              )}
-              {data.customerAddress && (
-                <div className="bl-meta-row" style={{ gridColumn: '1 / -1' }}>
-                  <span className="bl-label">Address:</span>
-                  <span className="bl-value">{data.customerAddress}</span>
-                </div>
-              )}
+                ))}
             </div>
 
             <table className="bl-table">
@@ -169,6 +166,7 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                 <tr>
                   <th className="bl-col-sr">Sr. No.</th>
                   <th className="bl-desc">Description</th>
+                  {data.hasShade && <th className="bl-col-shade">Shade No.</th>}
                   <th className="bl-col-qty">Qty</th>
                   <th className="bl-col-rate">Rate</th>
                   <th className="bl-col-disc">Disc%</th>
@@ -181,9 +179,9 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                   <tr key={i}>
                     <td className="bl-col-sr">{offset + i + 1}</td>
                     <td className="bl-desc">{item.description}</td>
+                    {data.hasShade && <td className="bl-col-shade">{item.shadeNo || 'NA'}</td>}
                     <td className="bl-col-qty">
                       {formatNumber(item.qty)}
-                      {item.unit ? ` ${item.unit}` : ''}
                     </td>
                     <td className="bl-col-rate">{formatAmount(item.rate)}</td>
                     <td className="bl-col-disc">{item.discountPercent ? formatNumber(item.discountPercent) : 'NA'}</td>
@@ -192,12 +190,10 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                 ))}
                 {Array.from({ length: filler }, (_, i) => (
                   <tr className="bl-filler" key={`f-${i}`} aria-hidden="true">
-                    <td />
-                    <td />
-                    <td />
-                    <td />
-                    <td />
-                    <td />
+                    {Array.from({ length: data.hasShade ? 7 : 6 }, (_, c) => (
+                      // eslint-disable-next-line react/no-array-index-key
+                      <td key={c} />
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -226,6 +222,18 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                         <span>− ₹ {formatAmount(data.discount)}</span>
                       </div>
                     )}
+                    {data.gst && (
+                      <>
+                        <div className="bl-total-row">
+                          <span>CGST ({formatNumber(data.gst.cgstPercent)}%)</span>
+                          <span>₹ {formatAmount(data.gst.cgst)}</span>
+                        </div>
+                        <div className="bl-total-row">
+                          <span>SGST ({formatNumber(data.gst.sgstPercent)}%)</span>
+                          <span>₹ {formatAmount(data.gst.sgst)}</span>
+                        </div>
+                      </>
+                    )}
                     <div className="bl-total-row bl-grand">
                       <span>Total</span>
                       <span>₹ {formatAmount(data.total)}</span>
@@ -243,7 +251,7 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                           <span>₹ {formatAmount(data.paidAmount)}</span>
                         </div>
                         <div className="bl-total-row bl-due">
-                          <span>Balance due</span>
+                          <span>Balance pending</span>
                           <span>₹ {formatAmount(data.balanceDue)}</span>
                         </div>
                       </>

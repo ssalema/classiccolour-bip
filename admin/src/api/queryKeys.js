@@ -48,6 +48,12 @@ export const queryKeys = {
     list: (params) => ['purchases', 'list', params],
     detail: (id) => ['purchases', 'detail', id],
   },
+  ledgers: {
+    all: ['ledgers'],
+    catalog: ['ledgers', 'catalog'],
+    parties: (kind) => ['ledgers', 'parties', kind],
+    report: (type, params) => ['ledgers', 'report', type, params],
+  },
   users: ['users'],
 };
 
@@ -57,7 +63,8 @@ export const queryKeys = {
  */
 export function invalidateBusinessData(queryClient) {
   return Promise.all(
-    ['dashboard', 'bills', 'customers', 'products', 'companies', 'purchases'].map((key) =>
+    // Ledgers are read from the same transactions, so any write refreshes them too.
+    ['dashboard', 'bills', 'customers', 'products', 'companies', 'purchases', 'ledgers'].map((key) =>
       queryClient.invalidateQueries({ queryKey: [key] }),
     ),
   );

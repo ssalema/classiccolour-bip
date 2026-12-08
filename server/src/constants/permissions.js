@@ -16,6 +16,7 @@ export const PERMISSIONS = Object.freeze({
   PRODUCTS_VIEW: 'products.view',
   PRODUCTS_MANAGE: 'products.manage',
   STOCK_ADJUST: 'stock.adjust',
+  LEDGERS_VIEW: 'ledgers.view',
   SETTINGS_MANAGE: 'settings.manage',
   USERS_MANAGE: 'users.manage',
 });

@@ -117,7 +117,7 @@ router.post(
   validate({ params: idParamSchema, body: adjustStockSchema }),
   asyncHandler(async (req, res) => {
     const { product } = await service.adjustStock(req.params.id, req.body, actorContext(req));
-    sendSuccess(res, { message: `Stock updated: ${product.stock} ${product.unit} in hand`, data: product });
+    sendSuccess(res, { message: `Stock updated: ${product.stock} in hand`, data: product });
   }),
 );
 

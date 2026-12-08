@@ -3,9 +3,9 @@ import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, Autocomplete, Box, Button, Card, Divider, IconButton, InputAdornment, MenuItem, TextField, Tooltip, Typography,
+  Alert, Autocomplete, Box, Button, Card, Divider, FormControlLabel, IconButton, InputAdornment, MenuItem, Stack, Switch, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { Building2, Info, Plus, Trash2 } from 'lucide-react';
 import { companyApi, purchaseApi } from '../../api/services';
@@ -27,21 +27,40 @@ import { formatCurrency, formatNumber, roundMoney } from '../../utils/format';
 import { applyServerErrors } from '../../utils/errors';
 import { newRequestId } from '../../utils/requestId';
 import { CompanyFormDialog } from '../companies/CompanyFormDialog';
+import { lineAmount } from '../bills/billMath';
 
 const MAX_QTY = 100000;
-const round3 = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
-const emptyRow = () => ({ _id: undefined, product: null, qty: '', rate: '' });
+// `product` is a saved product; `productName` is the typed text (a new product when nothing is picked).
+const emptyRow = () => ({ _id: undefined, product: null, productName: '', qty: '', rate: '', discountPercent: '' });
+const ITEM_GRID = 'minmax(0, 3fr) minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.3fr) 40px';
+const num = (v) => Number(v) || 0;
+
+/** Same rule as the server: row discounts first, then GST (half CGST, half SGST) on the amount after discount. */
+function purchaseTotals(items = [], { gstEnabled, gstPercent } = {}) {
+  const subtotal = roundMoney(items.reduce((t, i) => t + roundMoney(num(i.qty) * num(i.rate)), 0));
+  const net = roundMoney(items.reduce((t, i) => t + lineAmount(i.qty, i.rate, i.discountPercent), 0));
+  const half = gstEnabled ? num(gstPercent) / 2 : 0;
+  const cgst = roundMoney((net * half) / 100);
+  return { subtotal, discount: roundMoney(subtotal - net), net, half, cgst, sgst: cgst, total: roundMoney(net + 2 * cgst) };
+}
+
+// `gstin` is not a purchase field: the server sends it when a GST purchase's company has no GSTIN, and the company form opens instead.
+const needsGstinError = (error) => (error?.response?.data?.errors ?? []).some((e) => e?.field === 'gstin');
+const GSTIN_NOTE = "A GST purchase needs the company's GSTIN. Add it to continue.";
+
+const percentField = (label) => z.coerce.number({ error: `Enter ${label}` }).min(0, 'Cannot be negative').max(100, 'Max 100%');
 
 const itemSchema = z
   .object({
     _id: z.string().optional(),
-    product: z.object({ _id: z.string(), name: z.string(), unit: z.string() }, { error: 'Choose a product' }).nullable(),
-    qty: z.coerce.number({ error: 'Enter qty' }).gt(0, 'Qty must be more than 0').max(MAX_QTY, 'Too large'),
+    product: z.object({ _id: z.string(), name: z.string() }).nullable(),
+    productName: z.string().trim().max(150, 'Name is too long'),
+    qty: z.coerce.number({ error: 'Enter qty' }).int('Whole numbers only').gt(0, 'Qty must be more than 0').max(MAX_QTY, 'Too large'),
     rate: z.coerce.number({ error: 'Enter rate' }).min(0, 'Rate cannot be negative'),
+    discountPercent: percentField('discount'),
   })
   .superRefine((row, ctx) => {
-    if (!row.product) ctx.addIssue({ code: 'custom', path: ['product'], message: 'Choose a product' });
-    else if (row.product.unit === 'PCS' && !Number.isInteger(round3(row.qty))) ctx.addIssue({ code: 'custom', path: ['qty'], message: 'Whole pieces only' });
+    if (!row.product && !row.productName) ctx.addIssue({ code: 'custom', path: ['product'], message: 'Choose or type a product' });
   });
 
 const schema = z
@@ -51,15 +70,27 @@ const schema = z
     date: z.any().refine((d) => d && d.isValid?.(), 'Enter a valid date').refine((d) => !d?.isAfter?.(now(), 'day'), 'Date cannot be in the future'),
     items: z.array(itemSchema).min(1, 'Add at least one product'),
     notes: z.string().trim().max(300, 'Too long'),
+    gstEnabled: z.boolean(),
+    gstPercent: percentField('GST %'),
     paidAmount: z.coerce.number().min(0, 'Cannot be negative'),
     mode: z.enum(PAYMENT_MODES),
     reference: z.string().trim().max(80, 'Too long'),
   })
   .superRefine((v, ctx) => {
     if (!v.company) ctx.addIssue({ code: 'custom', path: ['company'], message: 'Choose a company' });
-    const total = roundMoney(v.items.reduce((t, i) => t + roundMoney((Number(i.qty) || 0) * (Number(i.rate) || 0)), 0));
+    if (v.gstEnabled && v.gstPercent <= 0) ctx.addIssue({ code: 'custom', path: ['gstPercent'], message: 'Enter the GST %' });
+    const { total } = purchaseTotals(v.items, v);
     if (v.paidAmount > total + 0.004) ctx.addIssue({ code: 'custom', path: ['paidAmount'], message: `Cannot be more than ${formatCurrency(total)}` });
   });
+
+function SummaryLine({ label, value, tone, strong = false }) {
+  return (
+    <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}>
+      <Typography variant="body2" color={strong ? 'text.primary' : 'text.secondary'} sx={{ fontWeight: strong ? 700 : 400 }}>{label}</Typography>
+      <Typography variant="body2" sx={{ fontWeight: strong ? 700 : 600, fontVariantNumeric: 'tabular-nums', color: tone }}>{value}</Typography>
+    </Box>
+  );
+}
 
 /** Searchable supplier field. */
 function CompanyField({ value, onChange, error, disabled, onAddNew }) {
@@ -102,11 +133,12 @@ function CompanyField({ value, onChange, error, disabled, onAddNew }) {
 
 function ItemRow({ index, control, register, errors, remove, canRemove, setValue }) {
   const product = useWatch({ control, name: `items.${index}.product` });
+  const productName = useWatch({ control, name: `items.${index}.productName` });
   const qty = useWatch({ control, name: `items.${index}.qty` });
   const rate = useWatch({ control, name: `items.${index}.rate` });
+  const discountPercent = useWatch({ control, name: `items.${index}.discountPercent` });
   const rowErrors = errors?.items?.[index];
-  const amount = roundMoney((Number(qty) || 0) * (Number(rate) || 0));
-  const isPcs = product?.unit === 'PCS';
+  const amount = lineAmount(qty, rate, discountPercent);
 
   return (
     <Box
@@ -114,7 +146,7 @@ function ItemRow({ index, control, register, errors, remove, canRemove, setValue
         display: 'grid',
         gap: 1.5,
         alignItems: 'start',
-        gridTemplateColumns: { xs: '1fr 1fr', md: 'minmax(0, 3.2fr) minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1.3fr) 40px' },
+        gridTemplateColumns: { xs: '1fr 1fr', md: ITEM_GRID },
         p: { xs: 1.5, md: 0 },
         border: { xs: 1, md: 0 },
         borderColor: 'divider',
@@ -123,23 +155,31 @@ function ItemRow({ index, control, register, errors, remove, canRemove, setValue
     >
       <Box sx={{ gridColumn: { xs: '1 / -1', md: 'auto' }, display: 'flex', gap: 1, alignItems: 'flex-start' }}>
         <Typography variant="caption" color="text.secondary" sx={{ pt: 1.25, width: 18, flexShrink: 0, fontWeight: 600 }}>{index + 1}</Typography>
-        <Controller
-          name={`items.${index}.product`}
-          control={control}
-          render={({ field }) => (
-            <ProductPicker
-              sx={{ flex: 1, minWidth: 0 }}
-              value={field.value}
-              priceField="purchasePrice"
-              error={Boolean(rowErrors?.product)}
-              helperText={rowErrors?.product?.message ?? (field.value ? `In stock: ${formatNumber(field.value.stock ?? 0)} ${field.value.unit}` : undefined)}
-              onChange={(p) => {
-                field.onChange(p);
-                // Prefill the latest cost; the rate stays editable.
-                if (p && !(Number(rate) > 0)) setValue(`items.${index}.rate`, p.purchasePrice ?? 0, { shouldDirty: true });
-              }}
-            />
-          )}
+        <ProductPicker
+          sx={{ flex: 1, minWidth: 0 }}
+          freeSolo
+          value={product}
+          inputValue={productName ?? ''}
+          placeholder="Search or type a new product"
+          priceField="purchasePrice"
+          error={Boolean(rowErrors?.product || rowErrors?.productName)}
+          helperText={
+            rowErrors?.product?.message ?? rowErrors?.productName?.message
+            ?? (product ? `In stock: ${formatNumber(product.stock ?? 0)}` : productName?.trim() ? 'New product · added to your catalogue on save' : undefined)
+          }
+          onInputChange={(text) => {
+            setValue(`items.${index}.productName`, text, { shouldDirty: true });
+            // Typing over a picked product makes the row a typed name again.
+            if (product && text !== product.name) setValue(`items.${index}.product`, null, { shouldDirty: true });
+            // Clearing the product clears the rate that came with it.
+            if (!text.trim()) setValue(`items.${index}.rate`, '', { shouldDirty: true });
+          }}
+          onChange={(p) => {
+            setValue(`items.${index}.product`, p, { shouldDirty: true, shouldValidate: Boolean(rowErrors) });
+            if (p) setValue(`items.${index}.productName`, p.name, { shouldDirty: true });
+            // Prefill the latest cost; the rate stays editable.
+            if (p && !(Number(rate) > 0)) setValue(`items.${index}.rate`, p.purchasePrice ?? 0, { shouldDirty: true });
+          }}
         />
       </Box>
       <TextField
@@ -149,8 +189,7 @@ function ItemRow({ index, control, register, errors, remove, canRemove, setValue
         error={Boolean(rowErrors?.qty)}
         helperText={rowErrors?.qty?.message}
         slotProps={{
-          input: { endAdornment: product ? <InputAdornment position="end">{product.unit}</InputAdornment> : undefined },
-          htmlInput: { step: isPcs ? 1 : 0.001, min: 0, inputMode: isPcs ? 'numeric' : 'decimal' },
+          htmlInput: { step: 1, min: 0, inputMode: 'numeric' },
         }}
       />
       <TextField
@@ -160,6 +199,14 @@ function ItemRow({ index, control, register, errors, remove, canRemove, setValue
         error={Boolean(rowErrors?.rate)}
         helperText={rowErrors?.rate?.message}
         slotProps={{ input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> }, htmlInput: { step: 0.01, min: 0, inputMode: 'decimal' } }}
+      />
+      <TextField
+        label="Disc %"
+        type="number"
+        {...register(`items.${index}.discountPercent`)}
+        error={Boolean(rowErrors?.discountPercent)}
+        helperText={rowErrors?.discountPercent?.message}
+        slotProps={{ htmlInput: { step: 0.01, min: 0, max: 100, inputMode: 'decimal', 'aria-label': `Discount for row ${index + 1}` } }}
       />
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: { xs: 'flex-start', md: 'flex-end' }, height: 40, gridColumn: { xs: '1 / 2', md: 'auto' } }}>
         <Typography sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(amount)}</Typography>
@@ -182,15 +229,19 @@ function toForm(purchase) {
     company: { _id: purchase.company, name: purchase.companyName },
     invoiceNo: purchase.invoiceNo ?? '',
     date: appTime(purchase.date),
-    items: purchase.items.map((i) => ({ _id: i._id, product: { _id: i.product, name: i.productName, unit: i.unit }, qty: i.qty, rate: i.rate })),
+    items: purchase.items.map((i) => ({ _id: i._id, product: { _id: i.product, name: i.productName, stock: i.currentStock }, productName: i.productName, qty: i.qty, rate: i.rate, discountPercent: i.discountPercent || '' })),
     notes: purchase.notes ?? '',
+    gstEnabled: Boolean(purchase.gst?.enabled),
+    gstPercent: purchase.gst?.enabled ? purchase.gst.percent ?? purchase.gst.cgstPercent + purchase.gst.sgstPercent : '',
     paidAmount: 0,
     mode: 'cash',
     reference: '',
   };
 }
 
-const NEW_DEFAULTS = () => ({ company: null, invoiceNo: '', date: now(), items: [emptyRow()], notes: '', paidAmount: 0, mode: 'cash', reference: '' });
+const NEW_DEFAULTS = () => ({
+  company: null, invoiceNo: '', date: now(), items: [emptyRow()], notes: '', gstEnabled: false, gstPercent: '', paidAmount: '', mode: 'cash', reference: '',
+});
 
 function Editor({ purchase }) {
   const isEdit = Boolean(purchase);
@@ -198,17 +249,29 @@ function Editor({ purchase }) {
   const [searchParams] = useSearchParams();
   const requestId = useRef(newRequestId());
   const [companyDialog, setCompanyDialog] = useState(false);
+  const [gstinFor, setGstinFor] = useState(null); // the company in the GSTIN form; null = closed
+  const saveAfterGstin = useRef(false);
+  const queryClient = useQueryClient();
   const [savedId, setSavedId] = useState(null);
 
   const defaults = useMemo(() => (isEdit ? toForm(purchase) : NEW_DEFAULTS()), [isEdit, purchase]);
+  // The version the form was filled from. A background refetch may bring a newer `purchase`; sending that
+  // version would let these older values overwrite someone else's changes without a conflict.
+  const loadedVersion = useRef(purchase?.updatedAt);
   const { control, register, handleSubmit, setValue, setError, formState: { errors, isDirty, isSubmitting } } = useForm({
     resolver: zodResolver(schema),
     defaultValues: defaults,
   });
   const { fields, append, remove } = useFieldArray({ control, name: 'items' });
   const items = useWatch({ control, name: 'items' });
-  const total = roundMoney((items ?? []).reduce((t, i) => t + roundMoney((Number(i.qty) || 0) * (Number(i.rate) || 0)), 0));
+  const gstEnabled = useWatch({ control, name: 'gstEnabled' });
+  const gstPercent = useWatch({ control, name: 'gstPercent' });
+  const totals = purchaseTotals(items, { gstEnabled, gstPercent });
+  const { total } = totals;
+  // Rows with a product picked or typed; empty rows don't count.
+  const productCount = (items ?? []).filter((i) => i.product || i.productName?.trim()).length;
   const paid = Number(useWatch({ control, name: 'paidAmount' })) || 0;
+  const mode = useWatch({ control, name: 'mode' });
 
   // ?company=<id> from a company page preselects the supplier.
   const presetCompany = !isEdit ? searchParams.get('company') : null;
@@ -220,6 +283,34 @@ function Editor({ purchase }) {
   useEffect(() => {
     if (preset) setValue('company', { _id: preset._id, name: preset.name });
   }, [preset, setValue]);
+
+  // ---- GST purchases need the company's GSTIN: missing, the company form opens to add it.
+  const companyId = useWatch({ control, name: 'company' })?._id ?? null;
+  const companyQuery = useQuery({
+    queryKey: queryKeys.companies.detail(companyId),
+    queryFn: () => companyApi.get(companyId).then((r) => r.data),
+    enabled: Boolean(companyId),
+    staleTime: 30_000,
+  });
+  const gstin = companyQuery.data?.gstin ?? '';
+  const gstinMissing = Boolean(companyId) && companyQuery.isSuccess && !gstin;
+
+  const fetchCompany = (cid) =>
+    queryClient.fetchQuery({ queryKey: queryKeys.companies.detail(cid), queryFn: () => companyApi.get(cid).then((r) => r.data), staleTime: 30_000 });
+  const openGstinForm = (company, thenSave = false) => {
+    if (!company?._id) return;
+    saveAfterGstin.current = thenSave;
+    setGstinFor(company);
+  };
+  const onGstinSaved = (saved) => {
+    if (!saved?._id) return;
+    queryClient.setQueryData(queryKeys.companies.detail(saved._id), (old) => ({ ...old, ...saved }));
+    setValue('company', { _id: saved._id, name: saved.name }, { shouldDirty: true, shouldValidate: true });
+    if (saveAfterGstin.current) {
+      saveAfterGstin.current = false;
+      submit();
+    }
+  };
 
   // Navigate only after the "saved" render, so the unsaved-changes guard is already off.
   useEffect(() => {
@@ -235,25 +326,39 @@ function Editor({ purchase }) {
     return d.isSame(now(), 'day') ? new Date().toISOString() : d.hour(12).minute(0).second(0).toISOString();
   };
 
-  const submit = handleSubmit((v) => {
-    const rows = v.items.map((i) => ({ ...(i._id ? { _id: i._id } : {}), product: i.product._id, qty: round3(i.qty), rate: roundMoney(i.rate) }));
+  const submit = handleSubmit(async (v) => {
+    if (v.gstEnabled) {
+      // Checked fresh: undefined means we could not check, and the server checks again.
+      const company = await fetchCompany(v.company._id).catch(() => undefined);
+      if (company && !company.gstin) {
+        openGstinForm(company, true);
+        return;
+      }
+    }
+    const rows = v.items.map((i) => ({ ...(i._id ? { _id: i._id } : {}), ...(i.product ? { product: i.product._id } : { productName: i.productName }), qty: Number(i.qty), rate: roundMoney(i.rate), discountPercent: num(i.discountPercent) }));
+    const gst = { enabled: v.gstEnabled, percent: v.gstEnabled ? num(v.gstPercent) : 0 };
     const body = isEdit
-      ? { invoiceNo: v.invoiceNo, date: toIsoDate(v.date), items: rows, notes: v.notes, updatedAt: purchase.updatedAt, requestId: requestId.current }
+      ? { invoiceNo: v.invoiceNo, date: toIsoDate(v.date), items: rows, gst, notes: v.notes, updatedAt: loadedVersion.current, requestId: requestId.current }
       : {
           company: v.company._id,
           invoiceNo: v.invoiceNo,
           date: toIsoDate(v.date),
           items: rows,
+          gst,
           notes: v.notes,
           payment: { amount: roundMoney(v.paidAmount), mode: v.mode, reference: v.reference },
           requestId: requestId.current,
         };
-    return mutation.mutateAsync(body).catch((error) => applyServerErrors(error, setError));
+    return mutation.mutateAsync(body).catch((error) => {
+      if (needsGstinError(error)) fetchCompany(v.company._id).then((c) => openGstinForm(c, true)).catch(() => {});
+      applyServerErrors(error, (field, e) => field !== 'gstin' && setError(field, e));
+    });
   });
 
   const back = isEdit ? ROUTES.purchaseDetail(purchase._id) : ROUTES.PURCHASES;
 
   return (
+    <>
     <Box component="form" noValidate onSubmit={submit} onKeyDown={preventEnterSubmit}>
       <PageHeader
         breadcrumbs={[{ label: 'Purchases', to: ROUTES.PURCHASES }, ...(isEdit ? [{ label: purchase.purchaseNo, to: back }] : []), { label: isEdit ? 'Edit' : 'New purchase' }]}
@@ -295,12 +400,12 @@ function Editor({ purchase }) {
           <Card sx={{ p: cardPadding }}>
             <SectionHeader
               title="Items"
-              subtitle="Every row is a product from your catalogue."
+              subtitle="Pick a product, or type a new name: it is added to your catalogue when you save."
               action={<Button size="small" variant="outlined" startIcon={<Plus size={16} />} onClick={() => append(emptyRow())}>Add row</Button>}
             />
-            <Box sx={{ display: { xs: 'none', md: 'grid' }, gridTemplateColumns: 'minmax(0, 3.2fr) minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1.3fr) 40px', gap: 1.5, px: 0, pb: 1, mb: 1.5, borderBottom: 1, borderColor: 'divider' }}>
-              {['Product', 'Qty', 'Rate', 'Amount', ''].map((h, i) => (
-                <Typography key={i} variant="overline" color="text.secondary" sx={{ textAlign: i === 3 ? 'right' : 'left', pl: i === 0 ? 3.25 : 0 }}>{h}</Typography>
+            <Box sx={{ display: { xs: 'none', md: 'grid' }, gridTemplateColumns: ITEM_GRID, gap: 1.5, px: 0, pb: 1, mb: 1.5, borderBottom: 1, borderColor: 'divider' }}>
+              {['Product', 'Qty', 'Rate', 'Disc %', 'Amount', ''].map((h, i) => (
+                <Typography key={i} variant="overline" color="text.secondary" sx={{ textAlign: i === 4 ? 'right' : 'left', pl: i === 0 ? 3.25 : 0 }}>{h}</Typography>
               ))}
             </Box>
             <Box sx={{ display: 'grid', gap: { xs: 1.5, md: 2 } }}>
@@ -320,10 +425,58 @@ function Editor({ purchase }) {
         <Box sx={{ display: 'grid', gap: { xs: 2, sm: 2.5 }, position: { lg: 'sticky' }, top: { lg: 88 } }}>
           <Card sx={{ p: cardPadding }}>
             <SectionHeader title="Summary" />
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
-              <Typography color="text.secondary">Products</Typography>
-              <Typography sx={{ fontWeight: 600 }}>{fields.length}</Typography>
+            <Box sx={{ display: 'grid', gap: 1 }}>
+              <SummaryLine label="Products" value={productCount} />
+              <SummaryLine label="Subtotal" value={formatCurrency(totals.subtotal)} />
+              {totals.discount > 0 && <SummaryLine label="Discount" value={`− ${formatCurrency(totals.discount)}`} tone="success.main" />}
             </Box>
+            <Divider sx={{ my: 1.5 }} />
+            <Controller
+              name="gstEnabled"
+              control={control}
+              render={({ field }) => (
+                <FormControlLabel
+                  sx={{ ml: 0, mr: 0, width: '100%', justifyContent: 'space-between' }}
+                  labelPlacement="start"
+                  label={<Typography variant="subtitle2">GST (CGST + SGST)</Typography>}
+                  control={(
+                    <Switch
+                      checked={field.value}
+                      onChange={(e) => {
+                        field.onChange(e.target.checked);
+                        if (e.target.checked && gstinMissing) openGstinForm(companyQuery.data);
+                      }}
+                    />
+                  )}
+                />
+              )}
+            />
+            {gstEnabled && (
+              <Box sx={{ display: 'grid', gap: 1.5, mt: 1.5 }}>
+                {gstinMissing ? (
+                  <Alert
+                    severity="warning"
+                    variant="outlined"
+                    sx={{ py: 0, alignItems: 'center' }}
+                    action={<Button color="inherit" size="small" onClick={() => openGstinForm(companyQuery.data)}>Add GSTIN</Button>}
+                  >
+                    GST purchases need the company&apos;s GSTIN.
+                  </Alert>
+                ) : gstin ? (
+                  <SummaryLine label="Company GSTIN" value={gstin} />
+                ) : null}
+                <TextField
+                  label="GST %"
+                  type="number"
+                  {...register('gstPercent')}
+                  error={Boolean(errors.gstPercent)}
+                  helperText={errors.gstPercent?.message ?? 'Split equally into CGST and SGST'}
+                  slotProps={{ input: { endAdornment: <InputAdornment position="end">%</InputAdornment> }, htmlInput: { step: 0.01, min: 0, max: 100, inputMode: 'decimal' } }}
+                />
+                <SummaryLine label={`CGST (${totals.half}%)`} value={formatCurrency(totals.cgst)} />
+                <SummaryLine label={`SGST (${totals.half}%)`} value={formatCurrency(totals.sgst)} />
+              </Box>
+            )}
             <Divider sx={{ my: 1.5 }} />
             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
               <Typography variant="subtitle1">Total</Typography>
@@ -336,7 +489,7 @@ function Editor({ purchase }) {
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>{formatCurrency(purchase.paidAmount)}</Typography>
                 </Box>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <Typography variant="body2" color="text.secondary">Due after saving</Typography>
+                  <Typography variant="body2" color="text.secondary">Pending after saving</Typography>
                   <Typography variant="body2" sx={{ fontWeight: 600, color: total - purchase.paidAmount > 0 ? 'error.main' : 'inherit' }}>
                     {formatCurrency(Math.max(0, total - purchase.paidAmount))}
                   </Typography>
@@ -350,45 +503,34 @@ function Editor({ purchase }) {
 
           {!isEdit && (
             <Card sx={{ p: cardPadding }}>
-              <SectionHeader title="Payment now" subtitle="Leave 0 to pay later from the company page." />
-              <Box sx={{ display: 'grid', gap: 2 }}>
-                <TextField
-                  label="Amount paid"
-                  type="number"
-                  {...register('paidAmount')}
-                  error={Boolean(errors.paidAmount)}
-                  helperText={errors.paidAmount?.message}
-                  slotProps={{
-                    input: {
-                      startAdornment: <InputAdornment position="start">₹</InputAdornment>,
-                      endAdornment: total > 0 && (
-                        <InputAdornment position="end">
-                          <Button size="small" onClick={() => setValue('paidAmount', total, { shouldDirty: true, shouldValidate: true })}>Full</Button>
-                        </InputAdornment>
-                      ),
-                    },
-                    htmlInput: { step: 0.01, min: 0, inputMode: 'decimal' },
-                  }}
-                />
-                {paid > 0 && (
-                  <>
-                    <Controller
-                      name="mode"
-                      control={control}
-                      render={({ field }) => (
-                        <TextField select label="Payment method" {...field}>
-                          {PAYMENT_MODES.map((m) => <MenuItem key={m} value={m}>{PAYMENT_MODE_LABELS[m]}</MenuItem>)}
-                        </TextField>
-                      )}
-                    />
-                    <TextField label="Reference (cheque / UTR no.)" {...register('reference')} />
-                  </>
+              <SectionHeader title="Payment" subtitle="Leave 0 to pay later from the company page." />
+              <Box sx={{ display: 'grid', gap: 1.5 }}>
+                <Stack direction={{ xs: 'column', sm: 'row', lg: 'column', xl: 'row' }} spacing={1.5}>
+                  <TextField
+                    label="Amount paid"
+                    type="number"
+                    fullWidth
+                    {...register('paidAmount')}
+                    error={Boolean(errors.paidAmount)}
+                    helperText={errors.paidAmount?.message}
+                    slotProps={{ input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> }, htmlInput: { step: 0.01, min: 0, inputMode: 'decimal' } }}
+                  />
+                  <Controller
+                    name="mode"
+                    control={control}
+                    render={({ field }) => (
+                      <TextField select label="Mode" fullWidth {...field}>
+                        {PAYMENT_MODES.map((m) => <MenuItem key={m} value={m}>{PAYMENT_MODE_LABELS[m]}</MenuItem>)}
+                      </TextField>
+                    )}
+                  />
+                </Stack>
+                {paid > 0 && mode !== 'cash' && (
+                  <TextField label="Reference (cheque / UTR no.)" {...register('reference')} error={Boolean(errors.reference)} helperText={errors.reference?.message} />
                 )}
-                <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <Typography variant="body2" color="text.secondary">Due to supplier</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 600, color: total - paid > 0 ? 'error.main' : 'success.main' }}>
-                    {formatCurrency(Math.max(0, total - paid))}
-                  </Typography>
+                <Box sx={{ display: 'grid', gap: 0.75, bgcolor: 'surface.muted', borderRadius: radius.md, p: 1.5 }}>
+                  <SummaryLine label="Paid now" value={formatCurrency(Math.min(paid, total))} />
+                  <SummaryLine label="Pending" value={formatCurrency(Math.max(0, total - paid))} strong tone={total - paid > 0 ? 'error.main' : 'success.main'} />
                 </Box>
               </Box>
             </Card>
@@ -400,12 +542,6 @@ function Editor({ purchase }) {
         </Box>
       </Box>
 
-      <CompanyFormDialog
-        open={companyDialog}
-        company={null}
-        onClose={() => setCompanyDialog(false)}
-        onSaved={(c) => c?._id && setValue('company', { _id: c._id, name: c.name }, { shouldDirty: true, shouldValidate: true })}
-      />
       <FormActionBar
         message={<>Total <Box component="strong" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(total)}</Box></>}
         saveLabel={isEdit ? 'Save changes' : 'Save purchase'}
@@ -414,6 +550,25 @@ function Editor({ purchase }) {
       />
       <UnsavedChangesDialog when={isDirty && !savedId} />
     </Box>
+
+    {/* Outside the purchase form, so their submit and Enter key stay in the dialog. */}
+    <CompanyFormDialog
+      open={companyDialog}
+      company={null}
+      gstinRequired={gstEnabled}
+      note={gstEnabled ? GSTIN_NOTE : undefined}
+      onClose={() => setCompanyDialog(false)}
+      onSaved={(c) => c?._id && setValue('company', { _id: c._id, name: c.name }, { shouldDirty: true, shouldValidate: true })}
+    />
+    <CompanyFormDialog
+      open={Boolean(gstinFor)}
+      company={gstinFor}
+      gstinRequired
+      note={GSTIN_NOTE}
+      onClose={() => setGstinFor(null)}
+      onSaved={onGstinSaved}
+    />
+    </>
   );
 }
 

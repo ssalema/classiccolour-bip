@@ -16,7 +16,7 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 
 const PRINT_OPTIONS = [
   { key: 'showLogo', label: 'Logo' },
-  { key: 'showTagline', label: 'Tagline' },
+  { key: 'showTagline', label: 'Dealer in' },
   { key: 'showAddress', label: 'Address' },
   { key: 'showContact', label: 'Contact numbers & email' },
   { key: 'showGstin', label: 'GSTIN' },
@@ -93,7 +93,8 @@ export function BillingPrintSettings({ settings }) {
   const preview = useMemo(() => {
     const p = String(prefix || 'CC').toUpperCase();
     const d = Math.min(6, Math.max(3, Number(digits) || 4));
-    const seq = Number(nextNumber) || (numbering.billsThisYear ?? 0) + 1;
+    // The counter is never lowered, so a number at or below the bills issued has no effect.
+    const seq = Math.max(Number(nextNumber) || 0, (numbering.billsThisYear ?? 0) + 1);
     return `${p}/${fyLabel(Number(startMonth) || 4)}/${String(seq).padStart(d, '0')}`;
   }, [prefix, digits, startMonth, nextNumber, numbering.billsThisYear]);
 
@@ -200,7 +201,7 @@ export function BillingPrintSettings({ settings }) {
             {...register('print.signatureLabel')}
           />
           <Alert severity="info" variant="outlined" sx={{ mt: 2.5 }}>
-            GSTIN is printed for information only. Bills never calculate GST.
+            GST is added only on bills where it is switched on (CGST + SGST).
           </Alert>
         </Card>
       </Box>

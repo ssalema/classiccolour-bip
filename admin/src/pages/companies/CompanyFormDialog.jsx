@@ -1,8 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Dialog, DialogContent, DialogTitle, TextField } from '@mui/material';
+import { Alert, Box, Dialog, DialogContent, DialogTitle, TextField } from '@mui/material';
 import { DialogCloseButton } from '../../components/common/DialogCloseButton';
 import { DialogFooter } from '../../components/common/DialogFooter';
 import { companyApi } from '../../api/services';
@@ -11,17 +11,26 @@ import { applyServerErrors } from '../../utils/errors';
 
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
-const schema = z.object({
-  name: z.string().trim().min(2, 'Company name must be at least 2 characters').max(120, 'Name is too long'),
-  gstin: z.string().trim().toUpperCase().refine((v) => v === '' || GSTIN.test(v), 'Enter a valid 15-character GSTIN'),
-  notes: z.string().trim().max(300, 'Notes are too long'),
-});
+const buildSchema = (gstinRequired) =>
+  z.object({
+    name: z.string().trim().min(2, 'Company name must be at least 2 characters').max(120, 'Name is too long'),
+    gstin: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .refine((v) => !gstinRequired || v !== '', 'Enter the GSTIN')
+      .refine((v) => v === '' || GSTIN.test(v), 'Enter a valid 15-character GSTIN'),
+  });
 
-const EMPTY = { name: '', gstin: '', notes: '' };
+const EMPTY = { name: '', gstin: '' };
 
-/** Add or edit a supplier. `company` = null adds. `onSaved(company)` runs after saving. */
-export function CompanyFormDialog({ open, company, onClose, onSaved }) {
+/**
+ * Add or edit a supplier. `company` = null adds. `gstinRequired` makes the GSTIN mandatory (GST purchases)
+ * and `note` says why the form opened. `onSaved(company)` runs after saving.
+ */
+export function CompanyFormDialog({ open, company, onClose, onSaved, gstinRequired = false, note }) {
   const isEdit = Boolean(company?._id);
+  const schema = useMemo(() => buildSchema(gstinRequired), [gstinRequired]);
   const { register, handleSubmit, reset, setError, formState: { errors } } = useForm({ resolver: zodResolver(schema), defaultValues: EMPTY });
 
   useEffect(() => {
@@ -51,9 +60,14 @@ export function CompanyFormDialog({ open, company, onClose, onSaved }) {
         <DialogTitle id="company-form-title" sx={{ pr: 7, pb: 1 }}>{isEdit ? 'Edit company' : 'Add company'}</DialogTitle>
         <DialogCloseButton onClose={onClose} disabled={mutation.isPending} />
         <DialogContent sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: '1fr', pt: '8px !important', pb: 1 }}>
-          {text('name', 'Company name', { autoFocus: true, required: true })}
-          {text('gstin', 'GSTIN', { slotProps: { htmlInput: { maxLength: 15, style: { textTransform: 'uppercase' } } }, helperText: 'Optional, for your records' })}
-          {text('notes', 'Notes', { multiline: true, minRows: 2 })}
+          {note && <Alert severity="info" variant="outlined">{note}</Alert>}
+          {text('name', 'Company name', { autoFocus: !gstinRequired, required: true })}
+          {text('gstin', 'GSTIN', {
+            autoFocus: gstinRequired,
+            required: gstinRequired,
+            slotProps: { htmlInput: { maxLength: 15, style: { textTransform: 'uppercase' } } },
+            helperText: gstinRequired ? 'Required for GST purchases' : 'Optional, for your records',
+          })}
         </DialogContent>
         <DialogFooter submit confirmLabel={isEdit ? 'Save changes' : 'Add company'} loading={mutation.isPending} />
       </Box>

@@ -43,6 +43,12 @@ export function zonedMidnight(year, month, day = 1) {
   return new Date(guess.getTime() - zoneOffsetMs(guess));
 }
 
+/** Local midnight (app timezone) of the day `date` falls on: compare calendar days, not instants. */
+export function startOfAppDay(date) {
+  const { year, month, day } = toYearMonth(date);
+  return zonedMidnight(year, month, day);
+}
+
 /** Start and end (inclusive) of today in the app timezone. */
 export function todayRange(now = new Date()) {
   const { year, month, day } = toYearMonth(now);

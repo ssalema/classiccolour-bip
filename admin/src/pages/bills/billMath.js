@@ -5,11 +5,11 @@ const num = (v) => Number(v) || 0;
 /** qty × rate less the row discount, to the paisa (same rule as the server). */
 export const lineAmount = (qty, rate, discountPercent) => roundMoney(num(qty) * num(rate) * (1 - num(discountPercent) / 100));
 
-/** Units sold by weight or volume take three decimals; pieces are whole numbers. */
-export const isFractionalUnit = (unit) => unit === 'L' || unit === 'KG';
-
-/** Subtotal (before discounts), row discounts, extra discount and the bill total. */
-export function computeTotals(items = [], extraDiscount = 0) {
+/**
+ * Subtotal (before discounts), row discounts, extra discount, GST and the bill total.
+ * GST (half CGST, half SGST) is charged on the amount after all discounts, same as the server.
+ */
+export function computeTotals(items = [], extraDiscount = 0, { gstEnabled = false, gstPercent = 0 } = {}) {
   let subtotal = 0;
   let net = 0;
   for (const item of items) {
@@ -19,12 +19,18 @@ export function computeTotals(items = [], extraDiscount = 0) {
   subtotal = roundMoney(subtotal);
   net = roundMoney(net);
   const extra = roundMoney(num(extraDiscount));
+  const taxable = roundMoney(Math.max(0, net - extra));
+  const gstHalf = gstEnabled ? num(gstPercent) / 2 : 0;
+  const cgst = roundMoney((taxable * gstHalf) / 100);
   return {
     subtotal,
     itemDiscount: roundMoney(subtotal - net),
     net,
     extraDiscount: extra,
-    total: roundMoney(Math.max(0, net - extra)),
+    gstHalf,
+    cgst,
+    sgst: cgst,
+    total: roundMoney(taxable + 2 * cgst),
   };
 }
 

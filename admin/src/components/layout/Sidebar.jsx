@@ -1,7 +1,7 @@
 import { NavLink, useLocation } from 'react-router';
 import { Box, List, ListItemButton, ListItemIcon, ListItemText, Typography } from '@mui/material';
 import {
-  Building2, LayoutDashboard, Package, ReceiptText, Settings, ShoppingCart, TrendingUp, Users,
+  BookOpenText, Building2, LayoutDashboard, Package, ReceiptText, Settings, ShoppingCart, TrendingUp, Users,
 } from 'lucide-react';
 import { brand, onBrand, radius } from '../../theme/theme';
 import { ROUTES } from '../../config/constants';
@@ -32,6 +32,10 @@ const NAV_GROUPS = [
   {
     label: 'Inventory',
     items: [{ label: 'Products & Stock', to: ROUTES.PRODUCTS, icon: Package, perm: [P.PRODUCTS_VIEW] }],
+  },
+  {
+    label: 'Reports',
+    items: [{ label: 'Ledgers', to: ROUTES.LEDGERS, icon: BookOpenText, perm: [P.LEDGERS_VIEW] }],
   },
   {
     label: 'System',

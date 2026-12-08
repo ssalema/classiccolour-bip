@@ -104,6 +104,13 @@ export const purchaseApi = {
   voidPayment: (id, paymentId, body) => unwrap(http.post(`/purchases/${id}/payments/${paymentId}/void`, body)),
 };
 
+export const ledgerApi = {
+  catalog: () => get('/ledgers/catalog'),
+  parties: (kind) => get(`/ledgers/parties/${kind}`),
+  /** Reports can be large and are built from every transaction, so they get a longer timeout. */
+  report: (type, params) => unwrap(http.get(`/ledgers/${type}`, { params: clean(params), timeout: 90_000 })),
+};
+
 export const settingsApi = {
   public: () => get('/settings/public'),
   get: () => get('/settings'),

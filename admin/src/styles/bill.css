@@ -183,8 +183,13 @@
   text-align: left;
   overflow-wrap: anywhere;
 }
+.bl-table .bl-col-shade {
+  width: 18mm;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
 .bl-table .bl-col-qty {
-  width: 16mm;
+  width: 14mm;
 }
 .bl-table .bl-col-rate {
   width: 17mm;

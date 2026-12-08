@@ -1,17 +1,17 @@
 import { Customer } from '../../models/Customer.js';
 import { Bill } from '../../models/Bill.js';
 import { Payment } from '../../models/Payment.js';
-import { PAYMENT_KIND } from '../../constants/index.js';
+import { LEDGER_MODE, PAYMENT_KIND } from '../../constants/index.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { roundMoney } from '../../utils/money.js';
-import { buildPaginationMeta, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
+import { buildPaginationMeta, escapeRegex, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
 import { runInTransaction, runOnceInTransaction, isDuplicateKey } from '../../services/transaction.js';
 import { adjustCustomer, newBatchId, writePayments } from '../../services/ledger.js';
 import { audit } from '../../services/audit.js';
 import { cached, invalidateCache, TAGS } from '../../services/cache.js';
-import { advanceAppliedRows, allocateOldestFirst, billPaymentRows } from '../bills/billSettlement.js';
+import { advanceAppliedRows, allocatePending, billPaymentRows, openingRow } from '../bills/billSettlement.js';
 
-const LIST_FIELDS = 'name phone address advanceBalance stats lastBillAt createdAt updatedAt';
+const LIST_FIELDS = 'name phone address gstin advanceBalance openingBalance openingDue stats lastBillAt createdAt updatedAt';
 
 const SORTS = {
   name: 'name',
@@ -78,12 +78,24 @@ export async function getCustomer(id) {
   return customer;
 }
 
-export async function createCustomer(body, ctx) {
+/** `openingBalance`: dues from before the app. It counts as pending and is settled before any bill. */
+export async function createCustomer({ openingBalance = 0, ...body }, ctx) {
   if (await Customer.exists({ phone: body.phone })) throw phoneTaken();
   try {
-    const customer = await Customer.create(body);
+    const customer = await Customer.create({
+      ...body,
+      openingBalance,
+      openingDue: openingBalance,
+      stats: { outstanding: openingBalance },
+    });
     invalidateCache(TAGS.SALES);
-    await audit(ctx, { action: 'customer.create', entity: 'Customer', entityId: customer._id, label: customer.name });
+    await audit(ctx, {
+      action: 'customer.create',
+      entity: 'Customer',
+      entityId: customer._id,
+      label: customer.name,
+      summary: openingBalance > 0 ? `Opening balance ₹${openingBalance}` : '',
+    });
     return customer.toObject();
   } catch (err) {
     if (isDuplicateKey(err, 'phone')) throw phoneTaken();
@@ -96,7 +108,7 @@ export async function updateCustomer(id, body, ctx) {
   const customer = await Customer.findById(id);
   if (!customer) throw ApiError.notFound('Customer not found');
   if (body.phone !== customer.phone && (await Customer.exists({ phone: body.phone, _id: { $ne: id } }))) throw phoneTaken();
-  Object.assign(customer, body);
+  Object.assign(customer, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
   try {
     await customer.save();
   } catch (err) {
@@ -132,48 +144,67 @@ export async function deleteCustomer(id, ctx) {
   return customer;
 }
 
-export async function listLedger(customerId, { page, limit }) {
+/** A customer's payment rows. `search` matches a bill number prefix or a word in the note. */
+export async function listLedger(customerId, { page, limit, search, kind = 'all', mode = 'all' }) {
   const filter = { customer: customerId };
+  if (kind !== 'all') filter.kind = kind;
+  if (mode !== 'all') filter.mode = mode;
+  if (search) {
+    const text = escapeRegex(search);
+    // Case-insensitive prefix: bill numbers are upper case, but the "Opening balance" label is not.
+    // The customer filter already narrows the scan, so the "i" flag costs nothing here.
+    filter.$or = [{ billNo: new RegExp(`^${text}`, 'i') }, { billNo: new RegExp(`/0*${text}$`) }, { note: new RegExp(text, 'i') }];
+  }
   const [rows, total] = await Promise.all([
     Payment.find(filter).sort({ date: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     Payment.countDocuments(filter),
   ]);
-  return { data: rows, meta: buildPaginationMeta({ page, limit, total }) };
+  // Ledger rows outlive a bill deleted for good from the recycle bin: flag them so the panel
+  // shows the bill number as text instead of a link to a page that no longer exists.
+  const billIds = [...new Set(rows.filter((r) => r.bill).map((r) => String(r.bill)))];
+  const existing = billIds.length
+    ? new Set((await Bill.find({ _id: { $in: billIds } }).select('_id').lean()).map((b) => String(b._id)))
+    : new Set();
+  const data = rows.map((r) => (r.bill && !existing.has(String(r.bill)) ? { ...r, billPurged: true } : r));
+  return { data, meta: buildPaginationMeta({ page, limit, total }) };
 }
 
 const alreadyRecorded = async (requestId) => Boolean(requestId && (await Payment.exists({ requestId })));
 
 /** Money from a customer. With `applyToBills`, unpaid bills are settled oldest first; the rest becomes advance. */
 export async function receivePayment(customerId, { amount, mode, date = new Date(), note, applyToBills, requestId }, ctx) {
-  const duplicate = async () => ({ customer: await getCustomer(customerId), duplicate: true, allocated: 0, toAdvance: 0 });
+  const duplicate = async () => ({ customer: await getCustomer(customerId), duplicate: true, opening: 0, allocated: 0, toAdvance: 0 });
   if (await alreadyRecorded(requestId)) return duplicate();
 
   const { duplicate: repeated, result: outcome } = await runOnceInTransaction(requestId, alreadyRecorded, async (session) => {
     const customer = await Customer.findById(customerId).select('name').session(session).lean();
     if (!customer) throw ApiError.notFound('Customer not found');
 
-    const { allocations, left } = applyToBills
-      ? await allocateOldestFirst(customerId, amount, 'cash', session)
-      : { allocations: [], left: amount };
-    const allocated = roundMoney(amount - left);
+    const { opening, allocations, left } = applyToBills
+      ? await allocatePending(customerId, amount, 'cash', session)
+      : { opening: 0, allocations: [], left: amount };
+    const allocated = roundMoney(amount - left - opening);
     const batchId = newBatchId();
+    const common = { mode, source: 'customer_payment', date, note, batchId };
 
     const rows = [
-      ...billPaymentRows(customerId, allocations, { mode, source: 'customer_payment', date, note, batchId }),
+      openingRow(customerId, opening, common),
+      ...billPaymentRows(customerId, allocations, common),
       { customer: customerId, kind: PAYMENT_KIND.ADVANCE_DEPOSIT, amount: left, mode, source: 'customer_payment', date, note: note || 'Advance received', batchId },
     ].filter((r) => r.amount >= 0.005);
     if (requestId) rows[0].requestId = requestId;
     await writePayments(rows, ctx, session);
 
-    await adjustCustomer(customerId, { advance: left, totalPaid: allocated, outstanding: -allocated }, session);
+    // "Total paid" stays bill money; the opening balance only leaves pending.
+    await adjustCustomer(customerId, { advance: left, openingDue: -opening, totalPaid: allocated, outstanding: -(allocated + opening) }, session);
     await audit(ctx, {
       action: 'customer.payment',
       entity: 'Customer',
       entityId: customerId,
       label: customer.name,
-      summary: `₹${amount} ${mode}${allocated ? ` · ₹${allocated} to ${allocations.length} bill(s)` : ''}${left ? ` · ₹${left} to advance` : ''}`,
+      summary: `₹${amount} ${mode}${opening ? ` · ₹${opening} to opening balance` : ''}${allocated ? ` · ₹${allocated} to ${allocations.length} bill(s)` : ''}${left ? ` · ₹${left} to advance` : ''}`,
     }, session);
-    return { allocated, toAdvance: left, bills: allocations.length };
+    return { opening, allocated, toAdvance: left, bills: allocations.length };
   });
   if (repeated) return duplicate();
 
@@ -181,33 +212,44 @@ export async function receivePayment(customerId, { amount, mode, date = new Date
   return { customer: await getCustomer(customerId), duplicate: false, ...outcome };
 }
 
-/** Uses the customer's advance balance to settle their unpaid bills, oldest first. */
+/** Uses the customer's advance balance on what they owe: the opening balance first, then unpaid bills oldest first. */
 export async function applyAdvance(customerId, ctx) {
   const outcome = await runInTransaction(async (session) => {
     const customer = await Customer.findById(customerId).select('name advanceBalance stats').session(session).lean();
     if (!customer) throw ApiError.notFound('Customer not found');
     const usable = roundMoney(Math.min(customer.advanceBalance, customer.stats?.outstanding ?? 0));
-    if (usable <= 0) throw ApiError.badRequest('There is no advance balance or no unpaid bill to apply it to.');
+    if (usable <= 0) throw ApiError.badRequest('There is no advance balance or nothing pending to apply it to.');
 
-    const { allocations, left } = await allocateOldestFirst(customerId, usable, 'advance', session);
+    const { opening, allocations, left } = await allocatePending(customerId, usable, 'advance', session);
     const applied = roundMoney(usable - left);
-    if (applied <= 0) throw ApiError.badRequest('There are no unpaid bills to apply the advance to.');
+    if (applied <= 0) throw ApiError.badRequest('There is nothing pending to apply the advance to.');
+    const toBills = roundMoney(applied - opening);
     const batchId = newBatchId();
+    const date = new Date();
     await writePayments(
-      advanceAppliedRows(customerId, allocations, { source: 'apply_advance', date: new Date(), note: 'Advance applied to unpaid bill', batchId }),
+      [
+        openingRow(customerId, opening, { mode: LEDGER_MODE.ADVANCE, source: 'apply_advance', date, note: 'Advance applied to opening balance', batchId }),
+        ...advanceAppliedRows(customerId, allocations, { source: 'apply_advance', date, note: 'Advance applied to unpaid bill', batchId }),
+      ],
       ctx,
       session,
     );
-    await adjustCustomer(customerId, { advance: -applied, totalPaid: applied, outstanding: -applied }, session);
-    await audit(ctx, { action: 'customer.apply_advance', entity: 'Customer', entityId: customerId, label: customer.name, summary: `₹${applied} applied to ${allocations.length} bill(s)` }, session);
-    return { applied, bills: allocations.length };
+    await adjustCustomer(customerId, { advance: -applied, openingDue: -opening, totalPaid: toBills, outstanding: -applied }, session);
+    await audit(ctx, {
+      action: 'customer.apply_advance',
+      entity: 'Customer',
+      entityId: customerId,
+      label: customer.name,
+      summary: `₹${applied} applied${opening ? ` · ₹${opening} to opening balance` : ''}${toBills ? ` · ₹${toBills} to ${allocations.length} bill(s)` : ''}`,
+    }, session);
+    return { applied, opening, bills: allocations.length };
   });
   invalidateCache(TAGS.SALES);
   return { customer: await getCustomer(customerId), ...outcome };
 }
 
 /** Pays advance back to the customer. Never more than the balance held. */
-export async function refundAdvance(customerId, { amount, mode, note, requestId }, ctx) {
+export async function refundAdvance(customerId, { amount, mode, date = new Date(), note, requestId }, ctx) {
   if (await alreadyRecorded(requestId)) return { customer: await getCustomer(customerId), duplicate: true };
   const { duplicate: repeated } = await runOnceInTransaction(requestId, alreadyRecorded, async (session) => {
     const customer = await Customer.findById(customerId).select('name advanceBalance').session(session).lean();
@@ -216,7 +258,7 @@ export async function refundAdvance(customerId, { amount, mode, note, requestId 
       throw ApiError.badRequest(`Only ₹${customer.advanceBalance} advance is available to refund.`, [{ field: 'amount', message: 'More than the advance balance' }]);
     }
     await writePayments(
-      [{ customer: customerId, kind: PAYMENT_KIND.ADVANCE_REFUND, amount, mode, source: 'refund', date: new Date(), note: note || 'Advance refunded', batchId: newBatchId(), requestId }],
+      [{ customer: customerId, kind: PAYMENT_KIND.ADVANCE_REFUND, amount, mode, source: 'refund', date, note: note || 'Advance refunded', batchId: newBatchId(), requestId }],
       ctx,
       session,
     );

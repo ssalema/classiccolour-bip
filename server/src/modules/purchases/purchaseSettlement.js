@@ -13,7 +13,7 @@ const CHANGED = 'This purchase changed while the payment was being saved. Please
 export async function settlePurchase(purchase, amount, session) {
   const paidAmount = roundMoney(purchase.paidAmount + amount);
   const balanceDue = roundMoney(purchase.total - paidAmount);
-  if (balanceDue < -0.004) throw ApiError.badRequest(`Payment is more than the ₹${purchase.balanceDue} due on ${purchase.purchaseNo}`);
+  if (balanceDue < -0.004) throw ApiError.badRequest(`Payment is more than the ₹${purchase.balanceDue} pending on ${purchase.purchaseNo}`);
   if (paidAmount < -0.004) throw ApiError.badRequest('Paid amount cannot go below zero');
   const updated = await Purchase.findOneAndUpdate(
     { _id: purchase._id, paidAmount: purchase.paidAmount, total: purchase.total },

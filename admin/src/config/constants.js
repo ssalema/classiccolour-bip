@@ -10,13 +10,6 @@ export const PERIODS = Object.freeze({
   CUSTOM: 'custom',
 });
 
-/** Units (mirror the server). PCS is counted in whole numbers; L and KG allow 3 decimals. */
-export const UNIT_OPTIONS = [
-  { value: 'L', label: 'Litre (L)' },
-  { value: 'KG', label: 'Kilogram (KG)' },
-  { value: 'PCS', label: 'Pieces (PCS)' },
-];
-
 export const PAYMENT_MODES = ['cash', 'upi', 'card', 'bank'];
 export const PAYMENT_MODE_LABELS = Object.freeze({
   cash: 'Cash',
@@ -92,6 +85,9 @@ export const ROUTES = Object.freeze({
   companyDetail: (id) => `/companies/${id}`,
   PRODUCTS: '/products',
   productDetail: (id) => `/products/${id}`,
+  LEDGERS: '/ledgers',
+  /** A ledger opened and shown for one account, e.g. from a customer's page. */
+  ledgerFor: (type, party) => `/ledgers?type=${type}${party ? `&party=${party}` : ''}&show=1`,
   SETTINGS: '/settings',
   settingsTab: (tab) => `/settings?tab=${tab}`,
 });

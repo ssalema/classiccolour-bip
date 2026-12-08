@@ -16,7 +16,7 @@ const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 const schema = z.object({
   siteName: z.string().trim().min(2, 'Business name must be at least 2 characters').max(120, 'Business name is too long'),
-  tagline: z.string().trim().max(160, 'Tagline is too long'),
+  tagline: z.string().trim().max(160, '"Dealer in" text is too long'),
   contactNumbers: z
     .array(z.object({ value: phoneNumberSchema }))
     .max(MAX_CONTACT_NUMBERS)
@@ -66,7 +66,7 @@ export function BusinessSettings({ settings }) {
   useEffect(() => reset(toForm(settings)), [settings, reset]);
   // Server paths are "contactNumbers.1"; the form field is "contactNumbers.1.value".
   const save = useSaveSettings({
-    setError: (field, error) => setError(/^contactNumbers.d+$/.test(field) ? `${field}.value` : field, error),
+    setError: (field, error) => setError(/^contactNumbers\.\d+$/.test(field) ? `${field}.value` : field, error),
   });
 
   return (
@@ -75,7 +75,7 @@ export function BusinessSettings({ settings }) {
         <SectionHeader title="Business information" subtitle="Printed on the top of every bill and shown on the login page." />
         <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
           <TextField label="Business name" required error={Boolean(errors.siteName)} helperText={errors.siteName?.message} {...register('siteName')} />
-          <TextField label="Tagline" placeholder="Paints · Hardware · Colour Solutions" error={Boolean(errors.tagline)} helperText={errors.tagline?.message} {...register('tagline')} />
+          <TextField label="Dealer in" placeholder="Paints · Hardware · Colour Solutions" error={Boolean(errors.tagline)} helperText={errors.tagline?.message} {...register('tagline')} />
           <Box sx={{ gridColumn: { md: '1 / -1' } }}>
             <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
               Contact numbers
@@ -113,7 +113,7 @@ export function BusinessSettings({ settings }) {
             label="GSTIN"
             placeholder="27AAAAA0000A1Z5"
             error={Boolean(errors.gstin)}
-            helperText={errors.gstin?.message ?? 'Shown on bills as information only. No GST is calculated.'}
+            helperText={errors.gstin?.message ?? 'Shown on bills. GST is added only on bills where it is switched on.'}
             slotProps={{ htmlInput: { style: { textTransform: 'uppercase' }, maxLength: 15 } }}
             {...register('gstin')}
           />

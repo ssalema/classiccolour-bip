@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Autocomplete, Box, Button, MenuItem, TextField } from '@mui/material';
-import { CircleDollarSign, HandCoins, Plus, RotateCcw, ShoppingCart, Wallet } from 'lucide-react';
+import { Banknote, CircleDollarSign, HandCoins, Plus, RotateCcw, ShoppingCart, Wallet } from 'lucide-react';
 import { companyApi, purchaseApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
@@ -17,9 +17,11 @@ import { P } from '../../config/permissions';
 import { PERIODS, ROUTES } from '../../config/constants';
 import { describePeriod, resolveDateRange } from '../../utils/dateRange';
 import { formatCurrency, formatNumber } from '../../utils/format';
+import { now } from '../../utils/appTime';
 import { DataTable, ListToolbar, ResetFiltersButton } from '../../components/common/DataTable';
 import { useClampPage, useListState, usePeriodParams, useQueryParam, useRawParam } from '../../hooks/useUrlState';
-import { purchaseColumns } from './purchaseColumns';
+import { DeletePurchaseDialog, purchaseActionsColumn, purchaseColumns } from './purchaseColumns';
+import { RecordSupplierPaymentDialog } from './RecordSupplierPaymentDialog';
 
 const STATUSES = [
   { value: 'all', label: 'All purchases' },
@@ -67,6 +69,7 @@ function CompanyFilter({ value, onChange }) {
 
 export default function PurchasesPage() {
   const navigate = useNavigate();
+  const [, setSearchParams] = useSearchParams();
   const { can } = usePermission();
   const list = useListState();
   const [period, setPeriod] = usePeriodParams(PERIODS.MONTHLY);
@@ -96,17 +99,38 @@ export default function PurchasesPage() {
   const summary = meta?.summary;
   useClampPage(meta, list.page, list.setPage);
 
-  const filtered = Boolean(list.search || company) || status !== 'all' || period.period !== PERIODS.MONTHLY;
-  const reset = () => navigate(ROUTES.PURCHASES, { replace: true });
+  // Stepping to another month or year is a filter too: an empty past month offers a reset, not "New purchase".
+  const otherPeriod = period.period !== PERIODS.MONTHLY || period.month !== now().format('YYYY-MM');
+  const filtered = Boolean(list.search || company) || status !== 'all' || otherPeriod;
+  // One URL write that clears every filter but keeps the chosen page size.
+  const reset = () =>
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams();
+        if (prev.get('limit')) p.set('limit', prev.get('limit'));
+        return p;
+      },
+      { replace: true },
+    );
   const canManage = can(P.PURCHASES_MANAGE);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [toDelete, setToDelete] = useState(null);
+
+  const columns = [
+    ...purchaseColumns(),
+    ...(canManage ? [purchaseActionsColumn({ onDelete: setToDelete })] : []),
+  ];
 
   return (
     <>
       <PageHeader
         title="Purchases"
-        subtitle={`Stock bought from suppliers · ${describePeriod(period)}`}
+        subtitle="Stock bought from suppliers"
         actions={canManage && (
-          <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => navigate(ROUTES.PURCHASE_CREATE)}>New purchase</Button>
+          <>
+            <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => navigate(ROUTES.PURCHASE_CREATE)}>New purchase</Button>
+            <Button variant="outlined" startIcon={<Banknote size={18} />} onClick={() => setPaymentOpen(true)}>Record payment</Button>
+          </>
         )}
       />
 
@@ -117,13 +141,13 @@ export default function PurchasesPage() {
       <StatGrid>
         <StatCard label="Total purchased" value={formatCurrency(summary?.totalAmount)} icon={ShoppingCart} loading={isLoading} />
         <StatCard label="Paid" value={formatCurrency(summary?.paid)} icon={CircleDollarSign} tone="success" loading={isLoading} />
-        <StatCard label="Due to suppliers" value={formatCurrency(summary?.due)} icon={HandCoins} tone="error" loading={isLoading} helper={summary ? `${formatNumber(summary.unpaidCount)} not fully paid` : undefined} />
+        <StatCard label="Pending to suppliers" value={formatCurrency(summary?.due)} icon={HandCoins} tone="error" loading={isLoading} helper={summary ? `${formatNumber(summary.unpaidCount)} not fully paid` : undefined} />
         <StatCard label="Purchases" value={formatNumber(summary?.count)} icon={Wallet} tone="secondary" loading={isLoading} helper={describePeriod(period)} />
       </StatGrid>
 
       <DataTable
         ariaLabel="Purchases"
-        columns={purchaseColumns()}
+        columns={columns}
         rows={rows}
         loading={isLoading}
         fetching={isFetching}
@@ -131,7 +155,7 @@ export default function PurchasesPage() {
         onRetry={refetch}
         onRowClick={(p) => navigate(ROUTES.purchaseDetail(p._id))}
         rowLabel={(p) => `Open purchase ${p.purchaseNo}`}
-        minWidth={1080}
+        minWidth={canManage ? 1180 : 1080}
         toolbar={
           <ListToolbar>
             <SearchField value={list.search} onSearch={list.setSearch} placeholder="Purchase no., invoice no., company or product" sx={{ maxWidth: { md: 380 } }} />
@@ -158,6 +182,9 @@ export default function PurchasesPage() {
         }
         footer={<PaginationBar page={list.page} limit={list.limit} total={meta?.total ?? 0} onPageChange={list.setPage} onLimitChange={list.setLimit} disabled={isLoading} />}
       />
+
+      <RecordSupplierPaymentDialog open={paymentOpen} onClose={() => setPaymentOpen(false)} />
+      <DeletePurchaseDialog purchase={toDelete} onClose={() => setToDelete(null)} />
     </>
   );
 }

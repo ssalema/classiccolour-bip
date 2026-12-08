@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { Link as RouterLink } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
-  Box, Button, Card, LinearProgress, Link, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography,
+  Box, Button, Card, Link, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography,
 } from '@mui/material';
 import {
-  AlertTriangle, Boxes, Building2, CalendarDays, HandCoins, Package, Plus, ShoppingCart, Truck, Wallet,
+  AlertTriangle, Banknote, Boxes, Building2, HandCoins, Package, Plus, ShoppingCart, Truck, Wallet,
 } from 'lucide-react';
 import { dashboardApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
@@ -22,15 +22,15 @@ import { describePeriod, resolveDateRange } from '../../utils/dateRange';
 import { formatCurrency, formatDate, formatNumber } from '../../utils/format';
 import { getErrorMessage } from '../../utils/errors';
 import { now } from '../../utils/appTime';
-import { cardPadding, radius } from '../../theme/theme';
+import { cardPadding } from '../../theme/theme';
 import { formatQty } from '../products/format';
+import { RecordSupplierPaymentDialog } from '../purchases/RecordSupplierPaymentDialog';
 import { DashGrid, KpiRow, ListCard, MONTH_LABELS, usePeriodParams, YearStepper } from './dashboardParts';
 
 const MODE_COLORS = { cash: 'chart.bar', upi: 'chart.bar2', card: 'info.main', bank: 'grey.500' };
 
-/** Company-wise purchases: share bar per supplier plus amount and due. */
+/** Company-wise purchases: count, amount and pending per supplier. */
 function CompanyBreakdown({ rows, loading, label }) {
-  const max = Math.max(1, ...rows.map((r) => r.amount));
   return (
     <Card sx={{ p: cardPadding, height: '100%' }}>
       <SectionHeader title="Company-wise purchases" subtitle={label} />
@@ -41,7 +41,7 @@ function CompanyBreakdown({ rows, loading, label }) {
               <TableCell>Company</TableCell>
               <TableCell align="right">Purchases</TableCell>
               <TableCell align="right">Amount</TableCell>
-              <TableCell align="right">Due</TableCell>
+              <TableCell align="right">Pending</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -55,12 +55,6 @@ function CompanyBreakdown({ rows, loading, label }) {
               <TableRow key={c.company}>
                 <TableCell sx={{ minWidth: 180 }}>
                   <Link component={RouterLink} to={ROUTES.companyDetail(c.company)} underline="hover" color="text.primary" sx={{ fontWeight: 600 }}>{c.name}</Link>
-                  <LinearProgress
-                    variant="determinate"
-                    value={(c.amount / max) * 100}
-                    aria-hidden
-                    sx={{ mt: 0.75, height: 6, borderRadius: radius.pill, bgcolor: 'surface.muted', '& .MuiLinearProgress-bar': { bgcolor: 'secondary.main', borderRadius: radius.pill } }}
-                  />
                 </TableCell>
                 <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatNumber(c.count)}</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(c.amount)}</TableCell>
@@ -78,6 +72,7 @@ export default function PurchaseDashboardPage() {
   const { can } = usePermission();
   const [period, setPeriod] = usePeriodParams(PERIODS.MONTHLY);
   const [chartYear, setChartYear] = useState(now().year());
+  const [paymentOpen, setPaymentOpen] = useState(false);
   const range = resolveDateRange(period);
 
   const overview = useQuery({
@@ -111,7 +106,7 @@ export default function PurchaseDashboardPage() {
   const periodKpis = [
     { label: 'Purchases', value: formatCurrency(d?.period.amount), helper: `${formatNumber(d?.period.count)} purchases · ${label}`, icon: ShoppingCart },
     { label: 'Paid to suppliers', value: formatCurrency(d?.period.paid), helper: label, icon: Wallet, tone: 'success' },
-    { label: 'Due to suppliers', value: formatCurrency(d?.suppliers.outstanding), helper: `${formatNumber(d?.suppliers.withDue)} of ${formatNumber(d?.suppliers.companies)} companies`, icon: HandCoins, tone: 'error' },
+    { label: 'Pending to suppliers', value: formatCurrency(d?.suppliers.outstanding), helper: `${formatNumber(d?.suppliers.withDue)} of ${formatNumber(d?.suppliers.companies)} companies · ${label}`, icon: HandCoins, tone: 'error' },
     { label: 'Stock value', value: formatCurrency(d?.stock.value), helper: `${formatNumber(d?.stock.low)} low · ${formatNumber(d?.stock.out)} out of stock`, icon: Boxes, tone: 'info' },
   ];
 
@@ -124,20 +119,18 @@ export default function PurchaseDashboardPage() {
     <>
       <PageHeader
         title="Purchase Dashboard"
-        subtitle={`Stock bought, supplier payments and dues · ${label}`}
+        subtitle="Stock bought, supplier payments and pending"
         actions={can(P.PURCHASES_MANAGE) && (
-          <Button variant="contained" component={RouterLink} to={ROUTES.PURCHASE_CREATE} startIcon={<Plus size={18} />}>New purchase</Button>
+          <>
+            <Button variant="contained" component={RouterLink} to={ROUTES.PURCHASE_CREATE} startIcon={<Plus size={18} />}>New purchase</Button>
+            <Button variant="outlined" startIcon={<Banknote size={18} />} onClick={() => setPaymentOpen(true)}>Record payment</Button>
+          </>
         )}
       />
       <Box sx={{ mb: 2.5, display: 'flex', justifyContent: { md: 'flex-end' } }}>
         <DateFilterBar value={period} onChange={setPeriod} />
       </Box>
 
-      <Card sx={{ p: cardPadding, mb: { xs: 2, sm: 2.5 }, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-        <Box sx={{ color: 'primary.main', display: 'flex' }}><CalendarDays size={20} /></Box>
-        <Typography variant="body2" color="text.secondary">This month ({now().format('MMMM')})</Typography>
-        <Typography variant="subtitle2">{loading ? '…' : `${formatCurrency(d?.month.amount)} across ${formatNumber(d?.month.count)} purchases`}</Typography>
-      </Card>
       <KpiRow items={periodKpis} loading={loading} />
 
       <DashGrid>
@@ -159,7 +152,7 @@ export default function PurchaseDashboardPage() {
             { key: 'count', label: 'Purchases', format: formatNumber },
             { key: 'amount', label: 'Purchased', format: formatCurrency },
             { key: 'paid', label: 'Paid', format: formatCurrency },
-            { key: 'due', label: 'Due', format: formatCurrency },
+            { key: 'due', label: 'Pending', format: formatCurrency },
           ]}
         />
         <ChartCard
@@ -180,7 +173,7 @@ export default function PurchaseDashboardPage() {
             { key: 'count', label: 'Purchases', format: formatNumber },
             { key: 'amount', label: 'Purchased', format: formatCurrency },
             { key: 'paid', label: 'Paid', format: formatCurrency },
-            { key: 'due', label: 'Due', format: formatCurrency },
+            { key: 'due', label: 'Pending', format: formatCurrency },
           ]}
         />
       </DashGrid>
@@ -241,15 +234,15 @@ export default function PurchaseDashboardPage() {
             key: p.product,
             to: ROUTES.productDetail(p.product),
             primary: p.name,
-            secondary: `${formatQty(p.qty)} ${p.unit} · last rate ${formatCurrency(p.lastRate)}/${p.unit}`,
+            secondary: `Qty ${formatQty(p.qty)} · last rate ${formatCurrency(p.lastRate)}`,
             end: formatCurrency(p.amount),
           }))}
         />
         <ListCard
-          title="Due to suppliers"
+          title="Pending to suppliers"
           icon={Building2}
           loading={loading}
-          empty="Nothing is due to suppliers"
+          empty="Nothing is pending to suppliers"
           viewAll={{ to: `${ROUTES.COMPANIES}?filter=due`, label: 'All companies' }}
           rows={(d?.pendingSuppliers ?? []).map((c) => ({
             key: c._id,
@@ -269,12 +262,13 @@ export default function PurchaseDashboardPage() {
             key: p._id,
             to: ROUTES.productDetail(p._id),
             primary: p.name,
-            secondary: `Alert at ${formatQty(p.lowStockThreshold)} ${p.unit}`,
-            end: `${formatQty(p.stock)} ${p.unit}`,
+            secondary: `Alert at ${formatQty(p.lowStockThreshold)}`,
+            end: formatQty(p.stock),
             endSub: <StockChip level={p.stockLevel} />,
           }))}
         />
       </DashGrid>
+      <RecordSupplierPaymentDialog open={paymentOpen} onClose={() => setPaymentOpen(false)} />
     </>
   );
 }

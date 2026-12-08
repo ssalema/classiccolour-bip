@@ -36,5 +36,16 @@ export const appWall = (text, format) => {
   return parsed.isValid() ? dayjs.tz(parsed.format('YYYY-MM-DD HH:mm:ss'), APP_TIMEZONE) : parsed;
 };
 
+/**
+ * A chosen calendar day stamped with the current time (app timezone), as ISO.
+ * Keeps today's entries in the order they were made and files back-dated ones under the right day.
+ */
+export const atCurrentTime = (day) => {
+  const at = now();
+  return now().date(1).year(day.year()).month(day.month()).date(day.date())
+    .hour(at.hour()).minute(at.minute()).second(at.second()).millisecond(0)
+    .toISOString();
+};
+
 /** True when `value` is a usable date in any of the accepted shapes. */
 export const isValidDate = (value) => Boolean(value) && dayjs(value).isValid();

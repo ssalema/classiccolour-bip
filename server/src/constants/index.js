@@ -27,10 +27,6 @@ export const MAX_CONTACT_NUMBERS = 5;
 /** Deleted bills stay in the recycle bin this long, then MongoDB removes them. */
 export const BILL_RETENTION_DAYS = 30;
 
-/** Units a product can be measured in. Pieces must be whole numbers. */
-export const UNITS = Object.freeze({ LITRE: 'L', KILOGRAM: 'KG', PIECE: 'PCS' });
-export const UNIT_VALUES = Object.values(UNITS);
-
 export const PAYMENT_MODES = Object.freeze(['cash', 'upi', 'card', 'bank']);
 
 /** Ledger rows that move real money use PAYMENT_MODES; these two are internal. */

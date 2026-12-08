@@ -7,11 +7,11 @@ import { SupplierPayment } from '../../models/SupplierPayment.js';
 import { PAYMENT_STATUS, PURCHASE_PREFIX } from '../../constants/index.js';
 import { logger } from '../../config/logger.js';
 import { ApiError } from '../../utils/ApiError.js';
-import { paymentStatusOf, roundMoney, roundQty, sumMoney } from '../../utils/money.js';
+import { lineAmount, paymentStatusOf, roundMoney, roundQty, sumMoney } from '../../utils/money.js';
 import { buildPaginationMeta, dateRange, escapeRegex, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
 import { isDuplicateKey, runInTransaction, runOnceInTransaction } from '../../services/transaction.js';
 import { allocateNumber, numberContext, resyncCounter } from '../../services/numbering.js';
-import { applyStockChanges, assertQtyFitsUnit, loadProducts } from '../../services/inventory.js';
+import { applyStockChanges, loadProducts } from '../../services/inventory.js';
 import { adjustCompany, newBatchId } from '../../services/ledger.js';
 import { audit, createdByFields } from '../../services/audit.js';
 import { cached, invalidateCache, TAGS } from '../../services/cache.js';
@@ -19,7 +19,7 @@ import { getSettingsDoc } from '../settings/setting.service.js';
 import { settlePurchase, writeSupplierPayments } from './purchaseSettlement.js';
 
 const MAX_NUMBER_ATTEMPTS = 3;
-const LIST_FIELDS = 'purchaseNo invoiceNo date company companyName total paidAmount balanceDue paymentStatus items.productName createdByName createdAt updatedAt';
+const LIST_FIELDS = 'purchaseNo invoiceNo date company companyName total paidAmount balanceDue paymentStatus gst.enabled gst.percent gst.cgstPercent gst.sgstPercent items.productName createdByName createdAt updatedAt';
 
 /** Normalised supplier invoice number used for the per-supplier uniqueness index. */
 const invoiceKeyOf = (invoiceNo) => invoiceNo?.toUpperCase().replace(/[^A-Z0-9]/g, '') || undefined;
@@ -35,25 +35,99 @@ const purchaseNumbering = async () => {
 // Items
 
 function buildItems(rows, products, keepIds = new Set()) {
-  return rows.map((row, i) => {
+  return rows.map((row) => {
     const product = products.get(String(row.product));
-    assertQtyFitsUnit(row.qty, product.unit, `Row ${i + 1} (${product.name})`);
     return {
       _id: row._id && keepIds.has(String(row._id)) ? new mongoose.Types.ObjectId(row._id) : new mongoose.Types.ObjectId(),
       product: product._id,
       productName: product.name,
-      unit: product.unit,
       qty: roundQty(row.qty),
       rate: roundMoney(row.rate),
-      amount: roundMoney(row.qty * row.rate),
+      discountPercent: row.discountPercent ?? 0,
+      netRate: roundMoney(row.rate * (1 - (row.discountPercent ?? 0) / 100)),
+      amount: lineAmount(row.qty, row.rate, row.discountPercent),
     };
   });
 }
 
-const stockIn = (items, sign) => items.map((i) => ({ product: i.product, qty: roundQty(sign * i.qty), unitCost: sign > 0 ? i.rate : null }));
+/**
+ * Subtotal (qty × rate), row discounts, GST (half CGST, half SGST) on the amount after discount, and the total.
+ * GST off stores zero rates, so a later toggle starts clean.
+ */
+function purchaseTotals(items, gst = {}) {
+  const subtotal = sumMoney(items.map((i) => roundMoney(i.qty * i.rate)));
+  const net = sumMoney(items.map((i) => i.amount));
+  const enabled = Boolean(gst.enabled);
+  const percent = enabled ? gst.percent ?? 0 : 0;
+  // GST splits equally into CGST and SGST.
+  const half = percent / 2;
+  const cgst = roundMoney((net * half) / 100);
+  const sgst = cgst;
+  return {
+    subtotal,
+    discount: roundMoney(subtotal - net),
+    gst: { enabled, percent, cgstPercent: half, sgstPercent: half, cgst, sgst },
+    total: roundMoney(net + cgst + sgst),
+  };
+}
 
 /**
- * Sets each product's purchase price to the rate on its latest purchase (by date, then save time).
+ * Rows typed as a name (no product picked): reuse the product with that name (any case) or create
+ * it, inside the purchase's transaction so a failed save leaves no stray product. New products start
+ * with no stock and no prices: the purchase adds the stock and sets the purchase price.
+ */
+async function resolveTypedProducts(rows, ctx, session) {
+  const typed = [...new Map(rows.filter((r) => !r.product).map((r) => [r.productName.toLowerCase(), r.productName])).values()];
+  if (!typed.length) return rows;
+  const found = await Product.find({ name: { $in: typed } })
+    .collation({ locale: 'en', strength: 2 })
+    .select('name')
+    .session(session)
+    .lean();
+  const byName = new Map(found.map((p) => [p.name.toLowerCase(), p._id]));
+  for (const name of typed) {
+    if (byName.has(name.toLowerCase())) continue;
+    const [doc] = await Product.create([{ name, stock: 0, ...createdByFields(ctx) }], { session });
+    byName.set(name.toLowerCase(), doc._id);
+    await audit(ctx, { action: 'product.create', entity: 'Product', entityId: doc._id, label: doc.name, summary: 'Added from a purchase' }, session);
+  }
+  return rows.map((r) => (r.product ? r : { ...r, product: byName.get(r.productName.toLowerCase()) }));
+}
+
+// Stock is valued at the cost after discount (older rows have no netRate: their rate is the cost).
+const unitCostOf = (i) => i.netRate ?? i.rate;
+const stockIn = (items, sign) => items.map((i) => ({ product: i.product, qty: roundQty(sign * i.qty), unitCost: sign > 0 ? unitCostOf(i) : null }));
+
+/**
+ * Purchase price for products left with no purchase (their last one was deleted or edited away):
+ * the latest price typed in by hand, else the price from before any purchase set it.
+ * Products with no price history keep their current price (not in the map).
+ */
+async function priceWithoutPurchases(products, session) {
+  const result = new Map();
+  for (const product of products) {
+    const manual = await PriceHistory.findOne({ product: product._id, field: 'purchasePrice', source: 'manual' })
+      .sort({ createdAt: -1, _id: -1 })
+      .select('to')
+      .session(session)
+      .lean();
+    if (manual) {
+      result.set(String(product._id), manual.to);
+      continue;
+    }
+    const firstFromPurchase = await PriceHistory.findOne({ product: product._id, field: 'purchasePrice', source: { $ne: 'manual' } })
+      .sort({ createdAt: 1, _id: 1 })
+      .select('from')
+      .session(session)
+      .lean();
+    if (firstFromPurchase) result.set(String(product._id), firstFromPurchase.from ?? 0);
+  }
+  return result;
+}
+
+/**
+ * Sets each product's purchase price to the cost after discount (before GST) on its latest purchase
+ * (by date, then save time).
  * Selling price is never touched. Price changes are logged.
  */
 async function refreshPurchasePrices(productIds, { source, ref, ctx }, session) {
@@ -64,20 +138,21 @@ async function refreshPurchasePrices(productIds, { source, ref, ctx }, session) 
   // Sequential: a transaction session runs one operation at a time.
   const latestRows = await Purchase.aggregate([
     { $match: { 'items.product': { $in: ids } } },
-    { $project: { date: 1, createdAt: 1, items: { product: 1, rate: 1 } } },
+    { $project: { date: 1, createdAt: 1, items: { product: 1, rate: 1, netRate: 1 } } },
     { $unwind: { path: '$items', includeArrayIndex: 'row' } },
     { $match: { 'items.product': { $in: ids } } },
     { $sort: { date: -1, createdAt: -1, _id: -1, row: -1 } },
-    { $group: { _id: '$items.product', rate: { $first: '$items.rate' }, date: { $first: '$date' } } },
+    { $group: { _id: '$items.product', rate: { $first: { $ifNull: ['$items.netRate', '$items.rate'] } }, date: { $first: '$date' } } },
   ]).session(session);
   const products = await Product.find({ _id: { $in: ids } }).select('purchasePrice lastPurchaseAt').session(session).lean();
   const latest = new Map(latestRows.map((r) => [String(r._id), r]));
+  const fallback = await priceWithoutPurchases(products.filter((p) => !latest.has(String(p._id))), session);
 
   const updates = [];
   const history = [];
   for (const product of products) {
     const row = latest.get(String(product._id));
-    const rate = row ? row.rate : product.purchasePrice;
+    const rate = row ? row.rate : (fallback.get(String(product._id)) ?? product.purchasePrice);
     const lastPurchaseAt = row ? row.date : null;
     if (rate === product.purchasePrice && String(lastPurchaseAt) === String(product.lastPurchaseAt)) continue;
     updates.push({ updateOne: { filter: { _id: product._id }, update: { $set: { purchasePrice: rate, lastPurchaseAt } } } });
@@ -155,8 +230,14 @@ export async function listPurchases(query) {
 export async function getPurchase(id) {
   const purchase = await Purchase.findById(id).lean();
   if (!purchase) throw ApiError.notFound('Purchase not found');
-  const payments = await SupplierPayment.find({ purchase: id }).sort({ date: -1, _id: -1 }).lean();
-  return { ...purchase, payments };
+  const [payments, products] = await Promise.all([
+    SupplierPayment.find({ purchase: id }).sort({ date: -1, _id: -1 }).lean(),
+    Product.find({ _id: { $in: purchase.items.map((i) => i.product) } }).select('stock').lean(),
+  ]);
+  // Each row carries its product's stock today, so the editor can show it like a freshly picked product.
+  const stockOf = new Map(products.map((p) => [String(p._id), p.stock]));
+  const items = purchase.items.map((i) => ({ ...i, currentStock: stockOf.get(String(i.product)) ?? 0 }));
+  return { ...purchase, items, payments };
 }
 
 // Create
@@ -197,13 +278,16 @@ async function savePurchaseWithRetry(body, ctx) {
 }
 
 async function savePurchase(body, ctx, context, session) {
-  const { company: companyId, invoiceNo, date, items: rows, notes, payment, requestId } = body;
-  const company = await Company.findById(companyId).select('name').session(session).lean();
+  const { company: companyId, invoiceNo, date, items: rows, gst, notes, payment, requestId } = body;
+  const company = await Company.findById(companyId).select('name gstin').session(session).lean();
   if (!company) throw ApiError.badRequest('The selected company no longer exists');
 
-  const products = await loadProducts(rows.map((r) => r.product), session, { activeOnly: true });
-  const items = buildItems(rows, products);
-  const total = sumMoney(items.map((i) => i.amount));
+  const resolved = await resolveTypedProducts(rows, ctx, session);
+  const products = await loadProducts(resolved.map((r) => r.product), session, { activeOnly: true });
+  const items = buildItems(resolved, products);
+  const totals = purchaseTotals(items, gst);
+  if (totals.gst.enabled && !company.gstin) throw needsGstin();
+  const { total } = totals;
   if (payment.amount > total + 0.004) {
     throw ApiError.badRequest('Amount paid cannot be more than the purchase total', [{ field: 'payment.amount', message: 'More than the total' }]);
   }
@@ -222,7 +306,7 @@ async function savePurchase(body, ctx, context, session) {
       searchWords: purchaseWords({ companyName: company.name, invoiceNo, items }),
       date,
       items,
-      total,
+      ...totals,
       paidAmount,
       balanceDue,
       paymentStatus: paymentStatusOf(total, balanceDue),
@@ -257,7 +341,14 @@ async function savePurchase(body, ctx, context, session) {
 
 // Edit
 
+/** A GST purchase needs the supplier's GSTIN. `field: 'gstin'` tells the editor to open the company form. */
+const NEEDS_GSTIN = "Add the company's GSTIN to save a GST purchase.";
+const needsGstin = () => ApiError.badRequest(NEEDS_GSTIN, [{ field: 'gstin', message: NEEDS_GSTIN }]);
+
 const EDIT_CONFLICT = 'This purchase was changed somewhere else after you opened it. Reload it and make your changes again.';
+
+// Same shape as a bill's item snapshot, so both histories render alike.
+const itemSnapshot = ({ productName, qty, rate, discountPercent, amount }) => ({ description: productName, qty, rate, discountPercent, amount });
 
 function diffPurchase(current, next) {
   const changes = [];
@@ -268,14 +359,19 @@ function diffPurchase(current, next) {
   next.items.forEach((item, idx) => {
     const prev = old.get(String(item._id));
     const row = `Item ${idx + 1}`;
-    if (!prev) return changes.push({ field: `items.${item._id}`, label: `${row} added`, from: null, to: `${item.productName} × ${item.qty} @ ₹${item.rate}` });
+    if (!prev) return changes.push({ field: `items.${item._id}`, label: `${row} added`, from: null, to: itemSnapshot(item) });
     old.delete(String(item._id));
     if (String(prev.product) !== String(item.product)) add(`items.${item._id}.product`, `${row} product`, prev.productName, item.productName);
     add(`items.${item._id}.qty`, `${row} qty`, prev.qty, item.qty);
     add(`items.${item._id}.rate`, `${row} rate`, prev.rate, item.rate);
+    add(`items.${item._id}.discountPercent`, `${row} discount %`, prev.discountPercent ?? 0, item.discountPercent);
     return null;
   });
-  for (const prev of old.values()) changes.push({ field: `items.${prev._id}`, label: `${prev.productName} removed`, from: `${prev.qty} @ ₹${prev.rate}`, to: null });
+  current.items.forEach((prev, idx) => {
+    if (old.has(String(prev._id))) changes.push({ field: `items.${prev._id}`, label: `Item ${idx + 1} removed`, from: itemSnapshot(prev), to: null });
+  });
+  const gstLabel = (g) => (g?.enabled ? `${g.percent ?? g.cgstPercent + g.sgstPercent}%` : 'Off');
+  add('gst', 'GST', gstLabel(current.gst), gstLabel(next.gst));
   add('notes', 'Notes', current.notes, next.notes);
   add('total', 'Total amount', current.total, next.total);
   return changes;
@@ -294,17 +390,20 @@ export async function updatePurchase(id, body, ctx) {
       if (body.requestId && current.history?.some((h) => h.requestId === body.requestId)) return { purchase: current, changed: false, replayed: true };
       if (body.updatedAt && current.updatedAt?.getTime() !== body.updatedAt.getTime()) throw ApiError.conflict(EDIT_CONFLICT);
 
-      const products = await loadProducts(body.items.map((r) => r.product), session);
+      const rows = await resolveTypedProducts(body.items, ctx, session);
+      const products = await loadProducts(rows.map((r) => r.product), session);
       const onPurchase = new Set(current.items.map((i) => String(i.product)));
       for (const p of products.values()) {
         if (!p.isActive && !onPurchase.has(String(p._id))) throw ApiError.badRequest(`"${p.name}" is inactive. Activate it in Products first.`);
       }
-      const items = buildItems(body.items, products, new Set(current.items.map((i) => String(i._id))));
-      const total = sumMoney(items.map((i) => i.amount));
+      const items = buildItems(rows, products, new Set(current.items.map((i) => String(i._id))));
+      const totals = purchaseTotals(items, body.gst);
+      if (totals.gst.enabled && !(await Company.findById(current.company).select('gstin').session(session).lean())?.gstin) throw needsGstin();
+      const { total } = totals;
       if (total < current.paidAmount - 0.004) {
         throw ApiError.badRequest(`The total cannot be less than ₹${current.paidAmount} already paid. Void a payment first.`);
       }
-      const next = { invoiceNo: body.invoiceNo, date: body.date, items, notes: body.notes, total };
+      const next = { invoiceNo: body.invoiceNo, date: body.date, items, notes: body.notes, ...totals };
       const changes = diffPurchase(current, next);
       if (!changes.length) return { purchase: current, changed: false };
 
@@ -388,7 +487,7 @@ export async function addPurchasePayment(id, { amount, mode, reference, date = n
     if (!current) throw ApiError.notFound('Purchase not found');
     if (current.balanceDue <= 0) throw ApiError.badRequest('This purchase is already fully paid.');
     if (amount > current.balanceDue + 0.004) {
-      throw ApiError.badRequest(`Only ₹${current.balanceDue} is due on this purchase.`, [{ field: 'amount', message: 'More than the amount due' }]);
+      throw ApiError.badRequest(`Only ₹${current.balanceDue} is pending on this purchase.`, [{ field: 'amount', message: 'More than the amount pending' }]);
     }
     await settlePurchase(current, amount, session);
     await writeSupplierPayments(

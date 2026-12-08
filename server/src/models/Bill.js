@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { BILL_RETENTION_DAYS, PAYMENT_MODES, PAYMENT_STATUS, UNIT_VALUES } from '../constants/index.js';
+import { BILL_RETENTION_DAYS, PAYMENT_MODES, PAYMENT_STATUS } from '../constants/index.js';
 import { actorFields, historySchema } from './shared.js';
 
 const { ObjectId } = mongoose.Schema.Types;
@@ -11,12 +11,27 @@ const { ObjectId } = mongoose.Schema.Types;
 const billItemSchema = new mongoose.Schema({
   product: { type: ObjectId, ref: 'Product', default: null },
   description: { type: String, required: true, trim: true, maxlength: 200 },
-  unit: { type: String, enum: [...UNIT_VALUES, ''], default: '' },
+  // Paint shade / colour code for this row, as written by the shop (optional).
+  shadeNo: { type: String, trim: true, maxlength: 40, default: '' },
   qty: { type: Number, required: true, min: 0 },
   rate: { type: Number, required: true, min: 0 },
   discountPercent: { type: Number, min: 0, max: 100, default: 0 },
   amount: { type: Number, required: true, min: 0 },
 });
+
+/** CGST + SGST on the amount after all discounts. Off on bills saved before GST billing. */
+const gstSchema = new mongoose.Schema(
+  {
+    enabled: { type: Boolean, default: false },
+    // Total rate; CGST and SGST are half each.
+    percent: { type: Number, min: 0, max: 100, default: 0 },
+    cgstPercent: { type: Number, min: 0, max: 100, default: 0 },
+    sgstPercent: { type: Number, min: 0, max: 100, default: 0 },
+    cgst: { type: Number, min: 0, default: 0 },
+    sgst: { type: Number, min: 0, default: 0 },
+  },
+  { _id: false },
+);
 
 const deliverySchema = new mongoose.Schema(
   {
@@ -40,7 +55,11 @@ const billSchema = new mongoose.Schema(
     customerName: { type: String, required: true, trim: true, maxlength: 120 },
     customerPhone: { type: String, required: true, trim: true, maxlength: 10 },
     customerAddress: { type: String, trim: true, maxlength: 300, default: '' },
+    // Printed only on bills with GST on.
+    customerGstin: { type: String, trim: true, uppercase: true, maxlength: 15, default: '' },
     customerWords: { type: [String], default: undefined, select: false },
+    // Where the goods are used (a job site), per bill. Separate from the customer's own address.
+    siteAddress: { type: String, trim: true, maxlength: 300, default: '' },
 
     deliveryPerson: { type: deliverySchema, default: () => ({}) },
 
@@ -52,6 +71,8 @@ const billSchema = new mongoose.Schema(
     subtotal: { type: Number, required: true, min: 0 },
     itemDiscount: { type: Number, default: 0, min: 0 },
     extraDiscount: { type: Number, default: 0, min: 0 },
+    gst: { type: gstSchema, default: () => ({}) },
+    // subtotal − discounts + CGST + SGST.
     total: { type: Number, required: true, min: 0 },
 
     // Settlement: cash applied to this bill + customer advance applied; the rest is still owed.

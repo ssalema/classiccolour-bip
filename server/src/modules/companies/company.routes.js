@@ -6,7 +6,7 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { sendSuccess } from '../../utils/response.js';
 import { idParamSchema } from '../../utils/validators.js';
 import { actorContext } from '../../services/audit.js';
-import { companyPaymentSchema, companySchema, ledgerQuery, listCompaniesQuery, optionsQuery } from './company.validation.js';
+import { companyPaymentSchema, companySchema, updateCompanySchema, ledgerQuery, listCompaniesQuery, optionsQuery } from './company.validation.js';
 import * as service from './company.service.js';
 
 const router = Router();
@@ -55,7 +55,7 @@ router.get(
 router.put(
   '/:id',
   canManage,
-  validate({ params: idParamSchema, body: companySchema }),
+  validate({ params: idParamSchema, body: updateCompanySchema }),
   asyncHandler(async (req, res) => {
     sendSuccess(res, { message: 'Company updated', data: await service.updateCompany(req.params.id, req.body, actorContext(req)) });
   }),

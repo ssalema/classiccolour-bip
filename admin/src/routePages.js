@@ -16,6 +16,7 @@ export const pages = {
   companyDetail: () => import('./pages/companies/CompanyDetailPage'),
   products: () => import('./pages/products/ProductsPage'),
   productDetail: () => import('./pages/products/ProductDetailPage'),
+  ledgers: () => import('./pages/ledgers/LedgersPage'),
   settings: () => import('./pages/settings/SettingsPage'),
   notFound: () => import('./pages/NotFoundPage'),
 };
@@ -39,6 +40,7 @@ const PRELOADS = [
   [/^\/companies\/[^/]+\/?$/, [pages.companyDetail]],
   [/^\/products\/?$/, [pages.products]],
   [/^\/products\/[^/]+\/?$/, [pages.productDetail]],
+  [/^\/ledgers\/?$/, [pages.ledgers]],
   [/^\/settings\/?$/, [pages.settings]],
 ];
 

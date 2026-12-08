@@ -7,7 +7,8 @@ import { sendSuccess } from '../../utils/response.js';
 import { idParamSchema } from '../../utils/validators.js';
 import { actorContext } from '../../services/audit.js';
 import {
-  customerSchema,
+  createCustomerSchema,
+  updateCustomerSchema,
   ledgerQuery,
   listCustomersQuery,
   lookupQuery,
@@ -56,7 +57,7 @@ router.get(
 router.post(
   '/',
   canManage,
-  validate({ body: customerSchema }),
+  validate({ body: createCustomerSchema }),
   asyncHandler(async (req, res) => {
     const data = await service.createCustomer(req.body, actorContext(req));
     sendSuccess(res, { statusCode: 201, message: 'Customer added', data });
@@ -75,7 +76,7 @@ router.get(
 router.put(
   '/:id',
   canManage,
-  validate({ params: idParamSchema, body: customerSchema }),
+  validate({ params: idParamSchema, body: updateCustomerSchema }),
   asyncHandler(async (req, res) => {
     sendSuccess(res, { message: 'Customer updated', data: await service.updateCustomer(req.params.id, req.body, actorContext(req)) });
   }),
@@ -108,6 +109,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const result = await service.receivePayment(req.params.id, req.body, actorContext(req));
     const parts = [];
+    if (result.opening) parts.push(`₹${result.opening} settled the opening balance`);
     if (result.allocated) parts.push(`₹${result.allocated} settled ${result.bills} bill${result.bills === 1 ? '' : 's'}`);
     if (result.toAdvance) parts.push(`₹${result.toAdvance} added to advance`);
     const message = result.duplicate ? 'This payment was already recorded' : `Payment recorded${parts.length ? `: ${parts.join(', ')}` : ''}`;
@@ -121,7 +123,11 @@ router.post(
   validate({ params: idParamSchema }),
   asyncHandler(async (req, res) => {
     const result = await service.applyAdvance(req.params.id, actorContext(req));
-    sendSuccess(res, { message: `₹${result.applied} advance applied to ${result.bills} bill${result.bills === 1 ? '' : 's'}`, data: result.customer });
+    const targets = [
+      ...(result.opening ? ['the opening balance'] : []),
+      ...(result.bills ? [`${result.bills} bill${result.bills === 1 ? '' : 's'}`] : []),
+    ];
+    sendSuccess(res, { message: `₹${result.applied} advance applied to ${targets.join(' and ')}`, data: result.customer });
   }),
 );
 

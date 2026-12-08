@@ -9,17 +9,18 @@ import { lineAmount, paymentStatusOf, roundMoney, roundQty, sumMoney } from '../
 import { buildPaginationMeta, dateRange, escapeRegex, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
 import { isDuplicateKey, runInTransaction, runOnceInTransaction } from '../../services/transaction.js';
 import { allocateNumber, numberContext, peekNumber, resyncCounter, sequenceOf } from '../../services/numbering.js';
-import { applyStockChanges, assertQtyFitsUnit, loadProducts } from '../../services/inventory.js';
+import { applyStockChanges, loadProducts } from '../../services/inventory.js';
 import { adjustCustomer, newBatchId, writePayments } from '../../services/ledger.js';
 import { audit, auditMany, createdByFields } from '../../services/audit.js';
 import { cached, invalidateCache, TAGS } from '../../services/cache.js';
 import { billNumbering } from '../settings/setting.service.js';
 import { settleBill } from './billSettlement.js';
+import { startOfAppDay } from '../../utils/timezone.js';
 
 const MAX_NUMBER_ATTEMPTS = 3;
 
 const LIST_FIELDS =
-  'billNo date customer customerName customerPhone total paidAmount advanceApplied balanceDue paymentStatus paymentMode createdByName updatedAt createdAt';
+  'billNo date customer customerName customerPhone total paidAmount advanceApplied balanceDue paymentStatus paymentMode gst.enabled gst.percent createdByName updatedAt createdAt';
 
 // Live bills: a bill in the recycle bin has deletedAt set.
 const ACTIVE = { deletedAt: null };
@@ -29,18 +30,16 @@ const ACTIVE = { deletedAt: null };
 const newItemId = () => new mongoose.Types.ObjectId();
 
 /**
- * Builds stored rows from submitted ones: product rows take the product's unit, amounts are computed
- * here (never trusted from the browser), saved rows keep their `_id`.
+ * Builds stored rows from submitted ones: amounts are computed here (never trusted from the browser), saved rows keep their `_id`.
  */
 function buildItems(rows, products, keepIds = new Set()) {
-  return rows.map((row, i) => {
+  return rows.map((row) => {
     const product = row.product ? products.get(String(row.product)) : null;
-    if (product) assertQtyFitsUnit(row.qty, product.unit, `Row ${i + 1} (${product.name})`);
     return {
       _id: row._id && keepIds.has(String(row._id)) ? new mongoose.Types.ObjectId(row._id) : newItemId(),
       product: product ? product._id : null,
       description: row.description,
-      unit: product ? product.unit : '',
+      shadeNo: row.shadeNo ?? '',
       qty: roundQty(row.qty),
       rate: roundMoney(row.rate),
       discountPercent: roundMoney(row.discountPercent ?? 0),
@@ -49,7 +48,11 @@ function buildItems(rows, products, keepIds = new Set()) {
   });
 }
 
-function computeTotals(items, extraDiscount) {
+/**
+ * Subtotal, row discounts, extra discount, then GST (half CGST, half SGST) on the amount after all discounts.
+ * GST off stores zero rates, so a later toggle starts clean. Same rule as purchases.
+ */
+function computeTotals(items, extraDiscount, gst = {}) {
   const subtotal = sumMoney(items.map((i) => i.qty * i.rate));
   const net = sumMoney(items.map((i) => i.amount));
   if (extraDiscount > net + 0.004) {
@@ -57,13 +60,22 @@ function computeTotals(items, extraDiscount) {
       { field: 'extraDiscount', message: 'More than the bill amount' },
     ]);
   }
+  const taxable = roundMoney(net - extraDiscount);
+  const enabled = Boolean(gst.enabled);
+  const percent = enabled ? gst.percent ?? 0 : 0;
+  const half = percent / 2;
+  const cgst = roundMoney((taxable * half) / 100);
+  const sgst = cgst;
   return {
     subtotal,
     itemDiscount: roundMoney(subtotal - net),
     extraDiscount: roundMoney(extraDiscount),
-    total: roundMoney(net - extraDiscount),
+    gst: { enabled, percent, cgstPercent: half, sgstPercent: half, cgst, sgst },
+    total: roundMoney(taxable + cgst + sgst),
   };
 }
+
+const gstLabel = (g) => (g?.enabled ? `${g.percent}%` : 'Off');
 
 /** Stock deltas for product rows: `sign` -1 sells, +1 returns. */
 const stockChanges = (items, sign) =>
@@ -103,6 +115,8 @@ export function summarizeBills(query) {
           _id: null,
           totalAmount: { $sum: '$total' },
           collected: { $sum: { $add: ['$paidAmount', '$advanceApplied'] } },
+          cashPaid: { $sum: '$paidAmount' },
+          advanceUsed: { $sum: '$advanceApplied' },
           due: { $sum: '$balanceDue' },
           count: { $sum: 1 },
           paidCount: { $sum: { $cond: [{ $eq: ['$paymentStatus', PAYMENT_STATUS.PAID] }, 1, 0] } },
@@ -115,11 +129,13 @@ export function summarizeBills(query) {
       { $addFields: { customerCount: { $size: '$customers' } } },
       { $project: { _id: 0, customers: 0 } },
     ]);
-    const base = row ?? { totalAmount: 0, collected: 0, due: 0, count: 0, paidCount: 0, partialCount: 0, unpaidCount: 0, averageAmount: 0, customerCount: 0 };
+    const base = row ?? { totalAmount: 0, collected: 0, cashPaid: 0, advanceUsed: 0, due: 0, count: 0, paidCount: 0, partialCount: 0, unpaidCount: 0, averageAmount: 0, customerCount: 0 };
     return {
       ...base,
       totalAmount: roundMoney(base.totalAmount),
       collected: roundMoney(base.collected),
+      cashPaid: roundMoney(base.cashPaid),
+      advanceUsed: roundMoney(base.advanceUsed),
       due: roundMoney(base.due),
       averageAmount: roundMoney(base.averageAmount ?? 0),
     };
@@ -145,7 +161,7 @@ export async function getBill(id) {
   if (!bill) throw ApiError.notFound('Bill not found');
   const [payments, customer] = await Promise.all([
     Payment.find({ bill: bill._id }).sort({ date: -1, _id: -1 }).lean(),
-    Customer.findById(bill.customer).select('name phone advanceBalance stats').lean(),
+    Customer.findById(bill.customer).select('name phone address gstin advanceBalance stats').lean(),
   ]);
   return { ...bill, payments, customerAccount: customer };
 }
@@ -221,12 +237,13 @@ async function upsertCustomer({ phone, name, address }, session) {
 }
 
 async function saveBill(body, ctx, { context }, session) {
-  const { date, customer: customerInput, deliveryPerson, items: rows, extraDiscount, notes, payment, requestId } = body;
+  const { date, customer: customerInput, siteAddress, deliveryPerson, items: rows, extraDiscount, gst, notes, payment, requestId } = body;
 
   const customer = await upsertCustomer(customerInput, session);
   const products = await loadProducts(rows.map((r) => r.product), session, { activeOnly: true });
   const items = buildItems(rows, products);
-  const totals = computeTotals(items, extraDiscount);
+  const totals = computeTotals(items, extraDiscount, gst);
+  if (totals.gst.enabled && !customer.gstin) throw needsGstin();
 
   // Advance first (if asked), then the cash received; anything over the due becomes new advance.
   const advanceApplied = payment.useAdvance ? roundMoney(Math.min(customer.advanceBalance ?? 0, totals.total)) : 0;
@@ -247,7 +264,9 @@ async function saveBill(body, ctx, { context }, session) {
         customerName: customerInput.name,
         customerPhone: customer.phone,
         customerAddress: customerInput.address || customer.address || '',
+        customerGstin: customer.gstin || '',
         customerWords: searchWords(customerInput.name, customer.phone),
+        siteAddress: siteAddress ?? '',
         deliveryPerson,
         items,
         ...totals,
@@ -310,16 +329,21 @@ async function saveBill(body, ctx, { context }, session) {
 
 // Edit
 
+/** A GST bill carries the customer's GSTIN. `field: 'gstin'` tells the editor to open the customer form. */
+const NEEDS_GSTIN = "Add the customer's GSTIN to save a GST bill.";
+const needsGstin = () => ApiError.badRequest(NEEDS_GSTIN, [{ field: 'gstin', message: NEEDS_GSTIN }]);
+
 const EDIT_CONFLICT =
   'This bill was changed somewhere else after you opened it. Reload it to see the latest version, then make your changes again.';
 
 const ITEM_FIELDS = [
   ['description', 'description'],
+  ['shadeNo', 'shade no.'],
   ['qty', 'qty'],
   ['rate', 'rate'],
   ['discountPercent', 'discount %'],
 ];
-const itemSnapshot = ({ description, qty, unit, rate, discountPercent, amount }) => ({ description, qty, unit, rate, discountPercent, amount });
+const itemSnapshot = ({ description, shadeNo, qty, rate, discountPercent, amount }) => ({ description, shadeNo, qty, rate, discountPercent, amount });
 
 function diffItems(before, after) {
   const changes = [];
@@ -336,7 +360,9 @@ function diffItems(before, after) {
       changes.push({ field: `items.${item._id}.product`, label: `${row} product`, from: prev.description, to: item.description });
     }
     for (const [key, name] of ITEM_FIELDS) {
-      if (prev[key] !== item[key]) changes.push({ field: `items.${item._id}.${key}`, label: `${row} ${name}`, from: prev[key], to: item[key] });
+      // Rows saved before a field existed read it as empty, not as a change.
+      const from = prev[key] ?? (key === 'shadeNo' ? '' : undefined);
+      if (from !== item[key]) changes.push({ field: `items.${item._id}.${key}`, label: `${row} ${name}`, from, to: item[key] });
     }
   });
   before.forEach((item, i) => {
@@ -352,10 +378,12 @@ function diffBill(current, next) {
   const add = (field, label, from, to) => from !== to && changes.push({ field, label, from, to });
   add('customerName', 'Customer name', current.customerName, next.customerName);
   add('customerAddress', 'Customer address', current.customerAddress ?? '', next.customerAddress);
+  add('siteAddress', 'Site address', current.siteAddress ?? '', next.siteAddress);
   add('deliveryPerson.name', 'Delivery person', current.deliveryPerson?.name ?? '', next.deliveryPerson.name);
   add('deliveryPerson.phone', 'Delivery contact', current.deliveryPerson?.phone ?? '', next.deliveryPerson.phone);
   changes.push(...diffItems(current.items, next.items));
   add('extraDiscount', 'Extra discount', current.extraDiscount ?? 0, next.extraDiscount);
+  add('gst', 'GST', gstLabel(current.gst), gstLabel(next.gst));
   add('notes', 'Notes', current.notes ?? '', next.notes);
   add('total', 'Total amount', current.total, next.total);
   return changes;
@@ -371,6 +399,7 @@ export async function updateBill(id, body, ctx) {
     if (!current) throw ApiError.notFound('Bill not found or deleted');
     // Retry of a save that already went through (response lost): report it, don't refuse it.
     if (body.requestId && current.history?.some((h) => h.requestId === body.requestId)) return { bill: current, changed: false, replayed: true };
+    if (body.requestId && (await Payment.exists({ requestId: body.requestId }).session(session))) return { bill: current, changed: false, replayed: true };
     if (body.updatedAt && current.updatedAt?.getTime() !== body.updatedAt.getTime()) throw ApiError.conflict(EDIT_CONFLICT);
 
     const products = await loadProducts(body.items.map((r) => r.product), session);
@@ -382,10 +411,17 @@ export async function updateBill(id, body, ctx) {
     }
 
     const items = buildItems(body.items, products, new Set(current.items.map((i) => String(i._id))));
-    const totals = computeTotals(items, body.extraDiscount);
+    const totals = computeTotals(items, body.extraDiscount, body.gst ?? current.gst);
+    // A bill saved before the customer had a GSTIN picks it up on its next edit.
+    const customerGstin = current.customerGstin
+      || (await Customer.findById(current.customer).select('gstin').session(session).lean())?.gstin
+      || '';
+    if (totals.gst.enabled && !customerGstin) throw needsGstin();
     const next = {
       customerName: body.customerName,
-      customerAddress: body.customerAddress,
+      customerAddress: body.customerAddress ?? current.customerAddress ?? '',
+      customerGstin,
+      siteAddress: body.siteAddress ?? '',
       deliveryPerson: body.deliveryPerson,
       items,
       notes: body.notes,
@@ -393,7 +429,24 @@ export async function updateBill(id, body, ctx) {
     };
 
     const changes = diffBill(current, next);
-    if (!changes.length) return { bill: current, changed: false };
+    // Money received while editing, settled after the edit (same rules as "Record payment").
+    const pay = body.payment;
+    const wantsPay = Boolean(pay && (pay.amount > 0 || pay.useAdvance));
+    const takePayment = async (bill, requestId) => {
+      if (!wantsPay) return { bill };
+      const customer = await Customer.findById(bill.customer).select('advanceBalance').session(session).lean();
+      const usable = pay.useAdvance && (customer?.advanceBalance ?? 0) > 0 && bill.balanceDue > 0;
+      if (!(pay.amount > 0) && !usable) return { bill };
+      const paid = await applyBillPayment(bill, { amount: pay.amount, mode: pay.mode, useAdvance: pay.useAdvance, note: 'Received while editing the bill', requestId }, ctx, session);
+      return { bill: paid.updated, payment: { cash: paid.cash, advance: paid.advance, excess: paid.excess } };
+    };
+
+    if (!changes.length) {
+      if (!wantsPay) return { bill: current, changed: false };
+      // Only a payment: nothing on the bill itself changed. The key on the ledger row stops a retry paying twice.
+      const { bill, payment } = await takePayment(current, body.requestId);
+      return { bill, changed: Boolean(payment), payment };
+    }
 
     // Money: anything settled above the new total goes back to the customer as advance.
     const settled = roundMoney(current.paidAmount + current.advanceApplied);
@@ -459,7 +512,8 @@ export async function updateBill(id, body, ctx) {
       meta: { fields: changes.map((c) => c.label), fromTotal: current.total, toTotal: totals.total },
     }, session);
 
-    return { bill: updated, changed: true, movedToAdvance: excess };
+    const { bill: finalBill, payment } = await takePayment(updated);
+    return { bill: finalBill, changed: true, movedToAdvance: excess, payment };
   });
 
   if (result.changed) invalidateCache(TAGS.SALES, TAGS.STOCK);
@@ -469,10 +523,48 @@ export async function updateBill(id, body, ctx) {
 // Payments on a bill
 
 /**
+ * Settles money on a bill inside the caller's transaction: the customer's advance first (when asked),
+ * then cash; cash above what is pending goes to the customer's advance. Writes the ledger rows,
+ * customer totals and audit entry. `requestId`, when given, goes on the first ledger row written.
+ */
+async function applyBillPayment(bill, { amount = 0, mode, useAdvance, date = new Date(), note, requestId }, ctx, session) {
+  const customer = await Customer.findById(bill.customer).select('advanceBalance').session(session).lean();
+  const advance = useAdvance ? roundMoney(Math.min(customer?.advanceBalance ?? 0, Math.max(0, bill.balanceDue))) : 0;
+  const cash = roundMoney(Math.min(amount, Math.max(0, roundMoney(bill.balanceDue - advance))));
+  const excess = roundMoney(amount - cash);
+  const updated = await settleBill(bill, { cash, advance }, session);
+
+  const batchId = newBatchId();
+  const common = { customer: bill.customer, bill: bill._id, billNo: bill.billNo, date, batchId, source: 'bill_payment', note };
+  const rows = [
+    { ...common, kind: PAYMENT_KIND.ADVANCE_APPLIED, amount: advance, mode: LEDGER_MODE.ADVANCE },
+    { ...common, kind: PAYMENT_KIND.BILL_PAYMENT, amount: cash, mode },
+    { ...common, kind: PAYMENT_KIND.ADVANCE_DEPOSIT, amount: excess, mode, note: note || `Extra paid on bill ${bill.billNo}` },
+  ].filter((r) => r.amount >= 0.005);
+  if (rows.length && requestId) rows[0].requestId = requestId;
+  await writePayments(rows, ctx, session);
+
+  await adjustCustomer(bill.customer, {
+    advance: roundMoney(excess - advance),
+    totalPaid: roundMoney(cash + advance),
+    outstanding: -roundMoney(cash + advance),
+  }, session);
+
+  await audit(ctx, {
+    action: 'bill.payment',
+    entity: 'Bill',
+    entityId: bill._id,
+    label: bill.billNo,
+    summary: [cash && `₹${cash} ${mode}`, advance && `₹${advance} from advance`, excess && `₹${excess} to advance`].filter(Boolean).join(' · '),
+  }, session);
+  return { updated, cash, advance, excess };
+}
+
+/**
  * Records a later payment: optional advance first, then cash (cash above the due goes to advance).
  * `requestId` makes a retried request return the bill instead of paying twice.
  */
-export async function addBillPayment(id, { amount, mode, useAdvance, note, requestId }, ctx) {
+export async function addBillPayment(id, { amount, mode, useAdvance, date = new Date(), note, requestId }, ctx) {
   const isRecorded = (key) => Payment.exists({ requestId: key }).then(Boolean);
   if (requestId && (await isRecorded(requestId))) return { bill: await getBill(id), duplicate: true };
 
@@ -482,41 +574,13 @@ export async function addBillPayment(id, { amount, mode, useAdvance, note, reque
     if (bill.balanceDue <= 0) {
       throw ApiError.badRequest('This bill is already fully paid. Record extra money as an advance on the customer instead.');
     }
+    if (startOfAppDay(date) < startOfAppDay(bill.date)) {
+      throw ApiError.badRequest('A payment cannot be dated before its bill.', [{ field: 'date', message: 'Before the bill date' }]);
+    }
 
     const customer = await Customer.findById(bill.customer).select('advanceBalance').session(session).lean();
-    const advance = useAdvance ? roundMoney(Math.min(customer?.advanceBalance ?? 0, bill.balanceDue)) : 0;
-    if (useAdvance && advance <= 0 && !amount) throw ApiError.badRequest('This customer has no advance balance to use.');
-
-    const cash = roundMoney(Math.min(amount, roundMoney(bill.balanceDue - advance)));
-    const excess = roundMoney(amount - cash);
-    const updated = await settleBill(bill, { cash, advance }, session);
-
-    const date = new Date();
-    const batchId = newBatchId();
-    const common = { customer: bill.customer, bill: bill._id, billNo: bill.billNo, date, batchId, source: 'bill_payment', note };
-    // The idempotency key goes on the first row actually written.
-    const rows = [
-      { ...common, kind: PAYMENT_KIND.ADVANCE_APPLIED, amount: advance, mode: LEDGER_MODE.ADVANCE },
-      { ...common, kind: PAYMENT_KIND.BILL_PAYMENT, amount: cash, mode },
-      { ...common, kind: PAYMENT_KIND.ADVANCE_DEPOSIT, amount: excess, mode, note: note || `Extra paid on bill ${bill.billNo}` },
-    ].filter((r) => r.amount >= 0.005);
-    if (rows.length && requestId) rows[0].requestId = requestId;
-    await writePayments(rows, ctx, session);
-
-    await adjustCustomer(bill.customer, {
-      advance: roundMoney(excess - advance),
-      totalPaid: roundMoney(cash + advance),
-      outstanding: -roundMoney(cash + advance),
-    }, session);
-
-    await audit(ctx, {
-      action: 'bill.payment',
-      entity: 'Bill',
-      entityId: bill._id,
-      label: bill.billNo,
-      summary: [cash && `₹${cash} ${mode}`, advance && `₹${advance} from advance`, excess && `₹${excess} to advance`].filter(Boolean).join(' · '),
-    }, session);
-    return { updated, cash, advance, excess };
+    if (useAdvance && (customer?.advanceBalance ?? 0) <= 0 && !amount) throw ApiError.badRequest('This customer has no advance balance to use.');
+    return applyBillPayment(bill, { amount, mode, useAdvance, date, note, requestId }, ctx, session);
   });
   if (repeated) return { bill: await getBill(id), duplicate: true };
 

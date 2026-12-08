@@ -1,4 +1,4 @@
-import { Box, Card, LinearProgress, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
+import { Alert, Box, Button, Card, LinearProgress, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
 import { RotateCcw } from 'lucide-react';
 import { ActionIconButton } from './ActionIconButton';
 import { ClickableRow } from './ClickableRow';
@@ -30,6 +30,7 @@ export function DataTable({
   columns, rows, loading, fetching, error, onRetry, onRowClick, rowLabel, empty, minWidth = 760, skeletonRows = 6, ariaLabel, toolbar, footer, selectedIds,
 }) {
   const count = columns.length;
+  const hasRows = rows.length > 0;
   return (
     <Card sx={{ position: 'relative', overflow: 'hidden' }}>
       {fetching && !loading && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2 }} />}
@@ -45,11 +46,25 @@ export function DataTable({
           </TableHead>
           <TableBody>
             {loading && <TableSkeletonRows rows={skeletonRows} columns={count} />}
-            {!loading && error && (
+            {!loading && error && !hasRows && (
               <TableMessageRow columns={count}><ErrorState message={getErrorMessage(error)} onRetry={onRetry} /></TableMessageRow>
             )}
-            {!loading && !error && rows.length === 0 && <TableMessageRow columns={count}>{empty}</TableMessageRow>}
-            {!loading && !error && rows.map((row) => {
+            {/* A failed refresh keeps the rows already on screen, with a notice above them. */}
+            {!loading && error && hasRows && (
+              <TableRow>
+                <TableCell colSpan={count} sx={{ p: 1 }}>
+                  <Alert
+                    severity="warning"
+                    variant="outlined"
+                    action={onRetry ? <Button color="inherit" size="small" onClick={() => onRetry()}>Retry</Button> : undefined}
+                  >
+                    Couldn't refresh. {getErrorMessage(error)} Showing the last loaded list.
+                  </Alert>
+                </TableCell>
+              </TableRow>
+            )}
+            {!loading && !error && !hasRows && <TableMessageRow columns={count}>{empty}</TableMessageRow>}
+            {!loading && (!error || hasRows) && rows.map((row) => {
               const cells = columns.map((c) => (
                 <TableCell key={c.key} align={c.align} sx={{ ...(c.align === 'right' ? numeric : {}), ...c.sx }}>
                   {c.render ? c.render(row) : row[c.key]}

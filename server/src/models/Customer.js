@@ -18,11 +18,16 @@ const customerSchema = new mongoose.Schema(
     // 10-digit local contact number: the customer's identity at the counter.
     phone: { type: String, required: true, trim: true, match: /^\d{10}$/ },
     address: { type: String, trim: true, maxlength: 300, default: '' },
+    gstin: { type: String, trim: true, uppercase: true, maxlength: 15, default: '' },
     notes: { type: String, trim: true, maxlength: 300, default: '' },
     // Words of name + phone, so search is an index seek instead of a scan.
     nameWords: { type: [String], default: undefined, select: false },
     // Money held for the customer (advance / credit). Never negative.
     advanceBalance: { type: Number, default: 0, min: 0 },
+    // Dues carried over from before the app, entered when the customer is added (never edited).
+    openingBalance: { type: Number, default: 0, min: 0 },
+    // What is still unpaid of it; part of stats.outstanding and settled before any bill.
+    openingDue: { type: Number, default: 0, min: 0 },
     stats: { type: statsSchema, default: () => ({}) },
     lastBillAt: { type: Date, default: null },
   },

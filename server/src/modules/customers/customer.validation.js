@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import {
   requiredContact,
+  gstin,
+  money,
   optionalString,
   paginationQuery,
   pastDate,
@@ -9,12 +11,24 @@ import {
   requestId,
   requiredString,
 } from '../../utils/validators.js';
+import { LEDGER_MODE, PAYMENT_KIND, PAYMENT_MODES } from '../../constants/index.js';
 
 export const customerSchema = z.object({
   name: requiredString('Customer name', 120),
   phone: requiredContact,
   address: optionalString(300),
+  gstin,
   notes: optionalString(300),
+});
+
+// Edit: notes left out keep what is saved (the panel's form has no notes field).
+export const updateCustomerSchema = customerSchema.extend({
+  notes: z.string().trim().max(300).optional(),
+});
+
+// The opening balance is set only when adding; later changes go through payments.
+export const createCustomerSchema = customerSchema.extend({
+  openingBalance: z.preprocess((v) => (v === '' || v === null ? undefined : v), money('Opening balance').default(0)),
 });
 
 export const listCustomersQuery = z.object({
@@ -30,6 +44,9 @@ export const lookupQuery = z.object({ phone: requiredContact });
 export const ledgerQuery = z.object({
   page: paginationQuery.page,
   limit: paginationQuery.limit,
+  search: paginationQuery.search,
+  kind: z.enum(['all', ...Object.values(PAYMENT_KIND)]).default('all'),
+  mode: z.enum(['all', ...PAYMENT_MODES, ...Object.values(LEDGER_MODE)]).default('all'),
 });
 
 export const receivePaymentSchema = z.object({
@@ -45,6 +62,7 @@ export const receivePaymentSchema = z.object({
 export const refundSchema = z.object({
   amount: positiveMoney('Amount'),
   mode: paymentMode,
+  date: pastDate('Refund date').optional(),
   note: optionalString(300),
   requestId,
 });

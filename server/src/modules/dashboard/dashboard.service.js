@@ -1,5 +1,4 @@
 import { Bill } from '../../models/Bill.js';
-import { Customer } from '../../models/Customer.js';
 import { Payment } from '../../models/Payment.js';
 import { Purchase } from '../../models/Purchase.js';
 import { Company } from '../../models/Company.js';
@@ -126,99 +125,64 @@ async function paymentFigures(period, today) {
 
 const TOP_DUE = 5;
 
-/** Current customer balances, straight from the running totals on each customer. */
-async function currentBalances() {
-  const [[row], topDue] = await Promise.all([
-    Customer.aggregate([
-      {
-        $group: {
-          _id: null,
-          outstanding: { $sum: '$stats.outstanding' },
-          advance: { $sum: '$advanceBalance' },
-          customers: { $sum: 1 },
-          withDue: { $sum: { $cond: [{ $gt: ['$stats.outstanding', 0] }, 1, 0] } },
-          withAdvance: { $sum: { $cond: [{ $gt: ['$advanceBalance', 0] }, 1, 0] } },
-        },
-      },
-    ]),
-    Customer.find({ 'stats.outstanding': { $gt: 0 } }).sort({ 'stats.outstanding': -1, _id: -1 }).limit(TOP_DUE).select('name phone stats.outstanding advanceBalance').lean(),
+/** Advance money in the period: real deposits, advance used on bills and real refunds. */
+async function advanceFigures(period) {
+  const kinds = [PAYMENT_KIND.ADVANCE_DEPOSIT, PAYMENT_KIND.ADVANCE_APPLIED, PAYMENT_KIND.ADVANCE_REFUND];
+  const rows = await Payment.aggregate([
+    {
+      $match: withDate({
+        kind: { $in: kinds },
+        // Deposits and refunds count only as real money; advance applied is an internal move.
+        $or: [{ kind: PAYMENT_KIND.ADVANCE_APPLIED }, { mode: { $in: PAYMENT_MODES } }],
+      }, period.from, period.to),
+    },
+    { $group: { _id: '$kind', amount: { $sum: '$amount' }, customers: { $addToSet: '$customer' } } },
   ]);
-  return { totals: row ?? {}, topDue };
+  const of = (k) => rows.find((r) => r._id === k);
+  return {
+    received: r2(of(PAYMENT_KIND.ADVANCE_DEPOSIT)?.amount),
+    customers: of(PAYMENT_KIND.ADVANCE_DEPOSIT)?.customers.length ?? 0,
+    used: r2(of(PAYMENT_KIND.ADVANCE_APPLIED)?.amount),
+    refunded: r2(of(PAYMENT_KIND.ADVANCE_REFUND)?.amount),
+  };
+}
+
+/** Customers with the most still pending on bills dated in the period. */
+function topPendingInPeriod(billMatch) {
+  return Bill.aggregate([
+    { $match: { ...billMatch, balanceDue: { $gt: 0 } } },
+    { $sort: { date: 1, _id: 1 } },
+    {
+      $group: {
+        _id: '$customer',
+        name: { $last: '$customerName' },
+        phone: { $last: '$customerPhone' },
+        due: { $sum: '$balanceDue' },
+        bills: { $sum: 1 },
+      },
+    },
+    { $sort: { due: -1, _id: -1 } },
+    { $limit: TOP_DUE },
+  ]);
 }
 
 /**
- * Customer balances as they stood at `at`, rebuilt from bills and the payment ledger.
- * A bill edited after `at` counts at its current total (old totals are not kept).
+ * Billing dashboard for one period. Every figure is limited to [from, to]; open ends mean all time.
+ * Amounts paid and pending are the current state of the bills dated in the period.
  */
-async function balancesAsOf(at) {
-  const [billed, ledger, customers] = await Promise.all([
-    Bill.aggregate([
-      { $match: { date: { $lte: at }, $or: [{ deletedAt: null }, { deletedAt: { $gt: at } }] } },
-      { $group: { _id: '$customer', total: { $sum: '$total' } } },
-    ]),
-    Payment.aggregate([
-      { $match: { date: { $lte: at } } },
-      {
-        $group: {
-          _id: '$customer',
-          settled: { $sum: { $cond: [{ $in: ['$kind', [PAYMENT_KIND.BILL_PAYMENT, PAYMENT_KIND.ADVANCE_APPLIED]] }, '$amount', 0] } },
-          advance: {
-            $sum: {
-              $switch: {
-                branches: [
-                  { case: { $eq: ['$kind', PAYMENT_KIND.ADVANCE_DEPOSIT] }, then: '$amount' },
-                  { case: { $in: ['$kind', [PAYMENT_KIND.ADVANCE_APPLIED, PAYMENT_KIND.ADVANCE_REFUND]] }, then: { $multiply: ['$amount', -1] } },
-                ],
-                default: 0,
-              },
-            },
-          },
-        },
-      },
-    ]),
-    Customer.countDocuments(),
-  ]);
-
-  const byCustomer = new Map();
-  const entry = (id) => {
-    const key = String(id);
-    if (!byCustomer.has(key)) byCustomer.set(key, { total: 0, settled: 0, advance: 0 });
-    return byCustomer.get(key);
-  };
-  for (const b of billed) entry(b._id).total += b.total;
-  for (const p of ledger) Object.assign(entry(p._id), { settled: p.settled, advance: p.advance });
-
-  const totals = { outstanding: 0, advance: 0, customers, withDue: 0, withAdvance: 0 };
-  const owing = [];
-  for (const [id, c] of byCustomer) {
-    const due = r2(c.total - c.settled);
-    const advance = r2(c.advance);
-    if (due > 0) { totals.outstanding += due; totals.withDue += 1; owing.push({ id, due, advance }); }
-    if (advance > 0) { totals.advance += advance; totals.withAdvance += 1; }
-  }
-
-  // Same shape as the live list: name, phone, stats.outstanding and advanceBalance as of `at`.
-  owing.sort((a, b) => b.due - a.due || (a.id < b.id ? 1 : -1));
-  const top = owing.slice(0, TOP_DUE);
-  const info = new Map((await Customer.find({ _id: { $in: top.map((t) => t.id) } }).select('name phone').lean()).map((c) => [String(c._id), c]));
-  const topDue = top
-    .filter((t) => info.has(t.id))
-    .map((t) => ({ ...info.get(t.id), stats: { outstanding: t.due }, advanceBalance: t.advance }));
-  return { totals, topDue };
-}
-
 export function billingDashboard({ from, to }) {
   return cached(`dash:billing:${from?.toISOString()}:${to?.toISOString()}`, async () => {
     const today = todayRange();
     const month = monthRange();
     const billMatch = withDate(LIVE_BILLS, from, to);
+    const nowAt = new Date();
 
-    const [bills, money, balances, topProducts, recentBills, lowStock] =
+    const [bills, money, advance, topDue, topProducts, recentBills, lowStock] =
       await Promise.all([
         billFigures({ from, to }, today, month),
         paymentFigures({ from, to }, today),
-        // A period that has already ended shows balances as they stood at its end.
-        to && to < new Date() ? balancesAsOf(to) : currentBalances(),
+        advanceFigures({ from, to }),
+        topPendingInPeriod(billMatch),
         Bill.aggregate([
           { $match: billMatch },
           { $unwind: '$items' },
@@ -227,7 +191,6 @@ export function billingDashboard({ from, to }) {
               _id: { $ifNull: ['$items.product', { $toLower: '$items.description' }] },
               name: { $first: '$items.description' },
               product: { $first: '$items.product' },
-              unit: { $first: '$items.unit' },
               qty: { $sum: '$items.qty' },
               amount: { $sum: '$items.amount' },
               bills: { $sum: 1 },
@@ -236,7 +199,7 @@ export function billingDashboard({ from, to }) {
           { $sort: { amount: -1 } },
           { $limit: 6 },
         ]),
-        Bill.find(LIVE_BILLS).sort({ date: -1, _id: -1 }).limit(6).select('billNo date customerName total balanceDue paymentStatus').lean(),
+        Bill.find(billMatch).sort({ date: -1, _id: -1 }).limit(6).select('billNo date customerName total balanceDue paymentStatus').lean(),
         lowStockProducts(8),
       ]);
 
@@ -244,32 +207,32 @@ export function billingDashboard({ from, to }) {
     const productIds = topProducts.filter((p) => p.product).map((p) => p.product);
     const names = new Map((await Product.find({ _id: { $in: productIds } }).select('name').lean()).map((p) => [String(p._id), p.name]));
 
-    const { totals: bal, topDue } = balances;
     const { period, status } = bills;
 
     return {
-      period: { ...period, collected: money.collected, refunded: money.refunded, averageBill: period.bills ? r2(period.sales / period.bills) : 0 },
-      today: { ...bills.today, collected: money.collectedToday },
-      month: bills.month,
-      balances: {
-        outstanding: r2(bal.outstanding),
-        advance: r2(bal.advance),
-        customers: bal.customers ?? 0,
-        customersWithDue: bal.withDue ?? 0,
-        customersWithAdvance: bal.withAdvance ?? 0,
+      period: {
+        ...period,
+        // Paid on the period's own bills (cash plus advance used), so paid + pending = sales.
+        paid: r2(period.sales - period.due),
+        collected: money.collected,
+        refunded: money.refunded,
+        averageBill: period.bills ? r2(period.sales / period.bills) : 0,
       },
+      // Today only belongs to the dashboard when it falls inside the selected period.
+      today: { ...bills.today, collected: money.collectedToday, inPeriod: (!from || from <= nowAt) && (!to || nowAt <= to) },
+      month: bills.month,
+      advance,
       status,
       paymentModes: money.modes,
       topProducts: topProducts.map((p) => ({
         product: p.product ?? null,
         name: (p.product && names.get(String(p.product))) || p.name,
-        unit: p.unit,
         qty: Math.round(p.qty * 1000) / 1000,
         amount: r2(p.amount),
         bills: p.bills,
       })),
       recentBills,
-      topDue,
+      topDue: topDue.map((c) => ({ _id: c._id, name: c.name, phone: c.phone, due: r2(c.due), bills: c.bills })),
       lowStock,
     };
   }, [TAGS.SALES, TAGS.STOCK]);
@@ -291,9 +254,10 @@ export function billingMonthly(year) {
       ...row,
       bills: bills.find((b) => b._id === row.month)?.bills ?? 0,
       collected: r2(moneyBy.get(row.month)),
+      paid: r2(row.sales - row.due),
     }));
     const totals = rows.reduce((t, r) => ({ sales: t.sales + r.sales, bills: t.bills + r.bills, collected: t.collected + r.collected, due: t.due + r.due }), { sales: 0, bills: 0, collected: 0, due: 0 });
-    return { year, months: rows, totals: { ...totals, sales: r2(totals.sales), collected: r2(totals.collected), due: r2(totals.due) } };
+    return { year, months: rows, totals: { ...totals, sales: r2(totals.sales), collected: r2(totals.collected), due: r2(totals.due), paid: r2(totals.sales - totals.due) } };
   }, [TAGS.SALES]);
 }
 
@@ -305,7 +269,7 @@ export function billingYearly() {
       Payment.aggregate([{ $match: REAL_IN }, { $group: { _id: year, collected: { $sum: '$amount' } } }]),
     ]);
     const moneyBy = new Map(money.map((m) => [m._id, m.collected]));
-    return bills.map((b) => ({ year: b._id, sales: r2(b.sales), bills: b.bills, due: r2(b.due), collected: r2(moneyBy.get(b._id)) }));
+    return bills.map((b) => ({ year: b._id, sales: r2(b.sales), bills: b.bills, due: r2(b.due), paid: r2(b.sales - b.due), collected: r2(moneyBy.get(b._id)) }));
   }, [TAGS.SALES]);
 }
 
@@ -336,13 +300,16 @@ export function purchaseDashboard({ from, to }) {
         { $match: paidMatch },
         { $group: { _id: '$mode', amount: { $sum: '$amount' }, count: { $sum: 1 } } },
       ]),
-      Company.aggregate([
+      // Still pending on the period's own purchases, and how many suppliers that spans.
+      Purchase.aggregate([
+        { $match: match },
+        { $group: { _id: '$company', due: { $sum: '$balanceDue' } } },
         {
           $group: {
             _id: null,
-            outstanding: { $sum: '$stats.outstanding' },
+            outstanding: { $sum: '$due' },
             companies: { $sum: 1 },
-            withDue: { $sum: { $cond: [{ $gt: ['$stats.outstanding', 0] }, 1, 0] } },
+            withDue: { $sum: { $cond: [{ $gt: ['$due', 0] }, 1, 0] } },
           },
         },
       ]),
@@ -355,7 +322,7 @@ export function purchaseDashboard({ from, to }) {
       Purchase.aggregate([
         { $match: match },
         { $unwind: '$items' },
-        { $group: { _id: '$items.product', name: { $last: '$items.productName' }, unit: { $first: '$items.unit' }, qty: { $sum: '$items.qty' }, amount: { $sum: '$items.amount' }, lastRate: { $last: '$items.rate' } } },
+        { $group: { _id: '$items.product', name: { $last: '$items.productName' }, qty: { $sum: '$items.qty' }, amount: { $sum: '$items.amount' }, lastRate: { $last: '$items.rate' } } },
         { $sort: { amount: -1 } },
         { $limit: 6 },
       ]),
@@ -388,7 +355,7 @@ export function purchaseDashboard({ from, to }) {
         return { mode: m, amount: r2(row?.amount), count: row?.count ?? 0 };
       }),
       byCompany: byCompany.map((c) => ({ company: c._id, name: c.name, amount: r2(c.amount), due: r2(c.due), count: c.count })),
-      topProducts: products.map((x) => ({ product: x._id, name: x.name, unit: x.unit, qty: Math.round(x.qty * 1000) / 1000, amount: r2(x.amount), lastRate: x.lastRate })),
+      topProducts: products.map((x) => ({ product: x._id, name: x.name, qty: Math.round(x.qty * 1000) / 1000, amount: r2(x.amount), lastRate: x.lastRate })),
       recentPurchases: recent,
       pendingSuppliers: pending,
       lowStock,

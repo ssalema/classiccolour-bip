@@ -27,6 +27,7 @@ const CompaniesPage = lazy(pages.companies);
 const CompanyDetailPage = lazy(pages.companyDetail);
 const ProductsPage = lazy(pages.products);
 const ProductDetailPage = lazy(pages.productDetail);
+const LedgersPage = lazy(pages.ledgers);
 const SettingsPage = lazy(pages.settings);
 const NotFoundPage = lazy(pages.notFound);
 
@@ -87,6 +88,7 @@ export const router = createBrowserRouter([
               { path: 'companies/:id', element: page(<CompanyDetailPage />, DetailPageSkeleton, [P.COMPANIES_VIEW]) },
               { path: 'products', element: page(<ProductsPage />, ListPageSkeleton, [P.PRODUCTS_VIEW]) },
               { path: 'products/:id', element: page(<ProductDetailPage />, DetailPageSkeleton, [P.PRODUCTS_VIEW]) },
+              { path: 'ledgers', element: page(<LedgersPage />, ListPageSkeleton, [P.LEDGERS_VIEW]) },
               { path: 'settings', element: page(<SettingsPage />, SettingsPageSkeleton, [P.SETTINGS_MANAGE, P.USERS_MANAGE]) },
               { path: '*', element: page(<NotFoundPage />, SimplePageSkeleton) },
             ],

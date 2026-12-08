@@ -12,6 +12,7 @@ import productRoutes from '../modules/products/product.routes.js';
 import companyRoutes from '../modules/companies/company.routes.js';
 import purchaseRoutes from '../modules/purchases/purchase.routes.js';
 import dashboardRoutes from '../modules/dashboard/dashboard.routes.js';
+import ledgerRoutes from '../modules/ledgers/ledger.routes.js';
 
 const router = Router();
 
@@ -35,5 +36,6 @@ router.use('/products', signedIn, productRoutes);
 router.use('/companies', signedIn, companyRoutes);
 router.use('/purchases', signedIn, purchaseRoutes);
 router.use('/dashboard', signedIn, dashboardRoutes);
+router.use('/ledgers', signedIn, ledgerRoutes);
 
 export default router;

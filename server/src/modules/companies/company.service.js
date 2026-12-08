@@ -3,7 +3,7 @@ import { Purchase } from '../../models/Purchase.js';
 import { SupplierPayment } from '../../models/SupplierPayment.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { roundMoney } from '../../utils/money.js';
-import { buildPaginationMeta, sortSpec, wordPrefixFilter } from '../../utils/query.js';
+import { buildPaginationMeta, dateRange, escapeRegex, sortSpec, wordPrefixFilter } from '../../utils/query.js';
 import { isDuplicateKey, runOnceInTransaction } from '../../services/transaction.js';
 import { adjustCompany, newBatchId } from '../../services/ledger.js';
 import { audit } from '../../services/audit.js';
@@ -94,7 +94,7 @@ export async function updateCompany(id, body, ctx) {
   const company = await Company.findById(id);
   if (!company) throw ApiError.notFound('Company not found');
   await assertNameFree(body.name, id);
-  Object.assign(company, body);
+  Object.assign(company, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
   try {
     await company.save();
   } catch (err) {
@@ -124,8 +124,18 @@ export async function deleteCompany(id, ctx) {
   return company;
 }
 
-export async function listCompanyPayments(companyId, { page, limit }) {
+/** A supplier's payments, newest first; search matches purchase no., invoice no. or reference (prefix). */
+export async function listCompanyPayments(companyId, { page, limit, search, mode, status, from, to }) {
   const filter = { company: companyId };
+  if (mode && mode !== 'all') filter.mode = mode;
+  if (status === 'active') filter.voidedAt = null;
+  if (status === 'void') filter.voidedAt = { $ne: null };
+  const date = dateRange(from, to);
+  if (date) filter.date = date;
+  if (search) {
+    const prefix = new RegExp(`^${escapeRegex(search)}`, 'i');
+    filter.$or = [{ purchaseNo: prefix }, { invoiceNo: prefix }, { reference: prefix }];
+  }
   const [rows, total] = await Promise.all([
     SupplierPayment.find(filter).sort({ date: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     SupplierPayment.countDocuments(filter),
@@ -143,13 +153,13 @@ export async function payCompany(companyId, { amount, mode, reference, date = ne
     const company = await Company.findById(companyId).select('name stats').session(session).lean();
     if (!company) throw ApiError.notFound('Company not found');
     const owed = roundMoney(company.stats?.outstanding ?? 0);
-    if (owed <= 0) throw ApiError.badRequest(`Nothing is due to ${company.name}.`);
+    if (owed <= 0) throw ApiError.badRequest(`Nothing is pending to ${company.name}.`);
     if (amount > owed + 0.004) {
-      throw ApiError.badRequest(`Only ₹${owed} is due to ${company.name}.`, [{ field: 'amount', message: 'More than the amount due' }]);
+      throw ApiError.badRequest(`Only ₹${owed} is pending to ${company.name}.`, [{ field: 'amount', message: 'More than the amount pending' }]);
     }
 
     const { allocations, left } = await allocateSupplierOldestFirst(companyId, amount, session);
-    if (left > 0.004) throw ApiError.conflict('The amount due changed while this was being saved. Please reload and try again.');
+    if (left > 0.004) throw ApiError.conflict('The pending amount changed while this was being saved. Please reload and try again.');
 
     const batchId = newBatchId();
     const rows = allocations.map(({ purchase, amount: paid }) => ({

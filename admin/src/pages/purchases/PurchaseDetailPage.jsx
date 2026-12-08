@@ -8,10 +8,12 @@ import { Banknote, Building2, CalendarDays, FileText, History, Pencil, ReceiptTe
 import { purchaseApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
+import { MoreActionsMenu } from '../../components/common/MoreActionsMenu';
 import { PageError } from '../../components/common/PageError';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { PaymentDialog } from '../../components/common/PaymentDialog';
 import { PaymentStatusChip } from '../../components/common/StatusChip';
+import { GstChip } from '../../components/common/DocNumberCell';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { DetailPageSkeleton } from '../../components/common/Skeletons';
 import { EmptyState } from '../../components/common/TableStates';
@@ -21,7 +23,8 @@ import { P } from '../../config/permissions';
 import { PAYMENT_MODE_LABELS, ROUTES } from '../../config/constants';
 import { cardPadding } from '../../theme/theme';
 import { EMPTY_VALUE, formatCurrency, formatDate, formatDateTime, formatNumber } from '../../utils/format';
-import { Field, HistoryList, ReasonDialog } from '../../components/common/DetailParts';
+import { Field, ReasonDialog } from '../../components/common/DetailParts';
+import { ModificationHistory } from '../bills/BillHistory';
 import { Money } from '../../components/common/DataTable';
 
 function InfoItem({ icon: Icon, label, children }) {
@@ -43,6 +46,10 @@ function TotalLine({ label, children, strong }) {
 }
 
 function ItemsCard({ purchase }) {
+  const gst = purchase.gst?.enabled ? purchase.gst : null;
+  const hasDiscount = purchase.items.some((i) => i.discountPercent > 0);
+  // Older purchases have no subtotal: their total is the plain sum of rows.
+  const subtotal = purchase.subtotal ?? purchase.total;
   return (
     <Card>
       <Box sx={{ p: cardPadding, pb: 0 }}>
@@ -56,6 +63,7 @@ function ItemsCard({ purchase }) {
               <TableCell sx={{ minWidth: 160 }}>Product</TableCell>
               <TableCell align="right">Qty</TableCell>
               <TableCell align="right">Rate</TableCell>
+              {hasDiscount && <TableCell align="right">Disc %</TableCell>}
               <TableCell align="right">Amount</TableCell>
             </TableRow>
           </TableHead>
@@ -64,8 +72,9 @@ function ItemsCard({ purchase }) {
               <TableRow key={i._id ?? n}>
                 <TableCell sx={{ color: 'text.secondary' }}>{n + 1}</TableCell>
                 <TableCell sx={{ fontWeight: 600 }}>{i.productName}</TableCell>
-                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatNumber(i.qty)} {i.unit}</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatNumber(i.qty)}</TableCell>
                 <TableCell align="right"><Money value={i.rate} /></TableCell>
+                {hasDiscount && <TableCell align="right" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{i.discountPercent ? `${i.discountPercent}%` : '—'}</TableCell>}
                 <TableCell align="right"><Money value={i.amount} strong /></TableCell>
               </TableRow>
             ))}
@@ -74,10 +83,19 @@ function ItemsCard({ purchase }) {
       </TableContainer>
       <Box sx={{ p: cardPadding, display: 'flex', justifyContent: 'flex-end' }}>
         <Box sx={{ width: { xs: '100%', sm: 320 } }}>
+          {(purchase.discount > 0 || gst) && (
+            <>
+              <TotalLine label="Subtotal"><Money value={subtotal} /></TotalLine>
+              {purchase.discount > 0 && <TotalLine label="Discount"><Typography variant="body2" sx={{ color: 'success.main', fontVariantNumeric: 'tabular-nums' }}>− {formatCurrency(purchase.discount)}</Typography></TotalLine>}
+              {gst && <TotalLine label={`CGST (${gst.cgstPercent}%)`}><Money value={gst.cgst} /></TotalLine>}
+              {gst && <TotalLine label={`SGST (${gst.sgstPercent}%)`}><Money value={gst.sgst} /></TotalLine>}
+              <Divider sx={{ my: 0.75 }} />
+            </>
+          )}
           <TotalLine label="Total" strong><Typography variant="kpi" color="primary.main">{formatCurrency(purchase.total)}</Typography></TotalLine>
           <TotalLine label="Paid"><Money value={purchase.paidAmount} /></TotalLine>
           <Divider sx={{ my: 0.75 }} />
-          <TotalLine label="Due to supplier"><Money value={purchase.balanceDue} tone="due" strong /></TotalLine>
+          <TotalLine label="Pending to supplier"><Money value={purchase.balanceDue} tone="due" strong /></TotalLine>
         </Box>
       </Box>
     </Card>
@@ -164,11 +182,17 @@ export default function PurchaseDetailPage() {
         subtitle={`${purchase.companyName} · ${formatDate(purchase.date)}`}
         actions={canManage && (
           <>
-            <Button variant="outlined" color="error" startIcon={<Trash2 size={18} />} onClick={() => setDeleteOpen(true)}>Delete</Button>
-            <Button variant="outlined" startIcon={<Pencil size={18} />} onClick={() => navigate(ROUTES.purchaseEdit(id))}>Edit</Button>
             {purchase.balanceDue > 0 && (
               <Button variant="contained" startIcon={<Banknote size={18} />} onClick={() => setPayOpen(true)}>Record payment</Button>
             )}
+            {/* Secondary actions go in the ⋮ menu at the far right, as on the bill page. */}
+            <MoreActionsMenu
+              ariaLabel={`More actions for ${purchase.purchaseNo}`}
+              items={[
+                { label: 'Edit', icon: <Pencil size={18} />, onClick: () => navigate(ROUTES.purchaseEdit(id)) },
+                { label: 'Delete', icon: <Trash2 size={18} />, color: 'error', onClick: () => setDeleteOpen(true) },
+              ]}
+            />
           </>
         )}
       />
@@ -178,7 +202,10 @@ export default function PurchaseDetailPage() {
           <Card sx={{ p: cardPadding }}>
             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, mb: 2 }}>
               <Typography variant="subtitle1">Purchase details</Typography>
-              <PaymentStatusChip status={purchase.paymentStatus} />
+              <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                <GstChip gst={purchase.gst} />
+                <PaymentStatusChip status={purchase.paymentStatus} />
+              </Box>
             </Box>
             <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>
               <InfoItem icon={Building2} label="Company">
@@ -203,10 +230,7 @@ export default function PurchaseDetailPage() {
 
         <Box sx={{ display: 'grid', gap: { xs: 2, sm: 2.5 } }}>
           <PaymentsCard purchase={purchase} canManage={canManage} onVoid={setVoiding} />
-          <Card sx={{ p: cardPadding }}>
-            <SectionHeader title="History" />
-            <HistoryList history={purchase.history} />
-          </Card>
+          <ModificationHistory history={purchase.history} noun="purchase" items={purchase.items} />
         </Box>
       </Box>
 
@@ -217,6 +241,7 @@ export default function PurchaseDetailPage() {
         subtitle={`${purchase.purchaseNo} · ${purchase.companyName}`}
         due={purchase.balanceDue}
         max={purchase.balanceDue}
+        minDate={purchase.date}
         confirmLabel="Record payment"
         withReference
         onSubmit={(values) => pay.mutateAsync(values)}
@@ -238,7 +263,7 @@ export default function PurchaseDetailPage() {
         open={Boolean(voiding)}
         onClose={() => setVoiding(null)}
         title="Void this payment?"
-        message={voiding ? `${formatCurrency(voiding.amount)} paid on ${formatDate(voiding.date)} will no longer count. The amount due to ${purchase.companyName} goes up by the same amount.` : ''}
+        message={voiding ? `${formatCurrency(voiding.amount)} paid on ${formatDate(voiding.date)} will no longer count. The amount pending to ${purchase.companyName} goes up by the same amount.` : ''}
         confirmLabel="Void payment"
         onConfirm={(reason) => voidPayment.mutateAsync({ paymentId: voiding._id, reason })}
       />

@@ -9,6 +9,7 @@ import {
   paginationQuery,
   pastDate,
   paymentMode,
+  percent,
   positiveMoney,
   quantity,
   requestId,
@@ -17,14 +18,28 @@ import {
   versionField,
 } from '../../utils/validators.js';
 
-const item = z.object({
-  _id: optionalObjectId,
-  product: objectId,
-  qty: quantity('Qty'),
-  rate: money('Rate'),
-});
+// A row names a saved product, or just a name: a product that doesn't exist yet is created on save.
+const item = z
+  .object({
+    _id: optionalObjectId,
+    product: optionalObjectId,
+    productName: optionalString(150),
+    qty: quantity('Qty'),
+    rate: money('Rate'),
+    discountPercent: percent('Discount').default(0),
+  })
+  .refine((r) => r.product || r.productName, { path: ['product'], message: 'Choose or type a product' });
 
 const items = z.array(item).min(1, 'Add at least one product').max(100, 'Too many rows');
+
+const gst = z
+  .object({
+    enabled: z.boolean().default(false),
+    // Total GST rate; charged as half CGST and half SGST.
+    percent: percent('GST').default(0),
+  })
+  .refine((g) => !g.enabled || g.percent > 0, { path: ['percent'], message: 'Enter the GST %' })
+  .default({ enabled: false, percent: 0 });
 
 const invoiceNo = optionalString(60);
 
@@ -33,6 +48,7 @@ export const createPurchaseSchema = z.object({
   invoiceNo,
   date: pastDate('Purchase date'),
   items,
+  gst,
   notes: optionalString(300),
   payment: z
     .object({
@@ -49,6 +65,7 @@ export const updatePurchaseSchema = z.object({
   invoiceNo,
   date: pastDate('Purchase date'),
   items,
+  gst,
   notes: optionalString(300),
   updatedAt: versionField,
   requestId,

@@ -89,9 +89,9 @@ export const positiveMoney = (label) => money(label).refine((v) => v > 0, `${lab
 export const quantity = (label = 'Qty') =>
   z.coerce
     .number({ error: `${label} must be a number` })
+    .int(`${label} must be a whole number`)
     .gt(0, `${label} must be greater than 0`)
-    .max(MAX_QTY, `${label} is too large`)
-    .transform((v) => Math.round(v * 1000) / 1000);
+    .max(MAX_QTY, `${label} is too large`);
 
 export const percent = (label = 'Discount') =>
   z.coerce

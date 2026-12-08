@@ -37,7 +37,7 @@ const SLIDES = [
   },
   {
     icon: Wallet,
-    title: 'Advance & dues tracked',
+    title: 'Advance & pending tracked',
     text: 'Full, partial and advance payments. Every customer’s balance and credit is always up to date.',
   },
   {

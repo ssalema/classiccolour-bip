@@ -5,14 +5,14 @@ import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
 import { ProductPicker } from '../../components/common/ProductPicker';
 import { formatCurrency, formatNumber } from '../../utils/format';
 import { radius } from '../../theme/theme';
-import { isFractionalUnit, lineAmount } from './billMath';
+import { lineAmount } from './billMath';
 
 export const emptyItem = () => ({
   _id: undefined,
   product: null,
   productInfo: null,
   description: '',
-  unit: '',
+  shadeNo: '',
   qty: '',
   rate: '',
   discountPercent: '',
@@ -20,17 +20,26 @@ export const emptyItem = () => ({
   origQty: 0,
 });
 
-// Sr. No. | Description | Qty | Disc % | Rate | Amount | remove
-const GRID = { md: '56px minmax(220px, 1fr) 130px 84px 110px 110px 40px' };
+// Sr. No. | Description | Shade no. | Qty | Rate | Disc % | Amount | remove
+const GRID = { md: '40px minmax(200px, 1fr) 104px 88px 108px 76px 100px 36px' };
+
+/**
+ * Desktop rows hide the field labels (the header row names the columns), so drop the gap the
+ * hidden label leaves in the outline's top border. Phones keep their labels and the gap.
+ */
+const NO_NOTCH = {
+  '& .MuiInputLabel-root': { display: { md: 'none' } },
+  '& .MuiOutlinedInput-notchedOutline legend': { maxWidth: { md: '0.01px' } },
+};
 
 function HeaderRow() {
-  const cells = ['Sr. No.', 'Description', 'Qty', 'Disc %', 'Rate', 'Amount', ''];
+  const cells = ['Sr. No.', 'Description', 'Shade no.', 'Qty', 'Rate', 'Disc %', 'Amount', ''];
   return (
     <Box
       sx={{
         display: { xs: 'none', md: 'grid' },
         gridTemplateColumns: GRID.md,
-        gap: 1.5,
+        gap: 1.25,
         px: 1.5,
         py: 1,
         bgcolor: 'surface.muted',
@@ -38,7 +47,7 @@ function HeaderRow() {
       }}
     >
       {cells.map((c, i) => (
-        <Typography key={c || i} variant="caption" color="text.secondary" sx={{ fontWeight: 600, whiteSpace: 'nowrap', textAlign: i >= 2 && i <= 5 ? 'right' : 'left' }}>
+        <Typography key={c || i} variant="caption" color="text.secondary" sx={{ fontWeight: 600, whiteSpace: 'nowrap', textAlign: i >= 3 && i <= 6 ? 'right' : 'left' }}>
           {c}
         </Typography>
       ))}
@@ -48,8 +57,6 @@ function HeaderRow() {
 
 const ItemRow = memo(function ItemRow({ index, control, setValue, errors, canRemove, onRemove }) {
   const row = useWatch({ control, name: `items.${index}` }) ?? {};
-  const unit = row.unit || row.productInfo?.unit || '';
-  const fractional = isFractionalUnit(unit);
   const amount = lineAmount(row.qty, row.rate, row.discountPercent);
   const rowErrors = errors?.items?.[index] ?? {};
 
@@ -65,35 +72,31 @@ const ItemRow = memo(function ItemRow({ index, control, setValue, errors, canRem
       set('product', product._id);
       set('productInfo', product);
       set('description', product.name);
-      set('unit', product.unit ?? '');
       set('rate', product.sellingPrice ?? '');
-      if (!isFractionalUnit(product.unit) && row.qty !== '' && !Number.isInteger(Number(row.qty))) set('qty', Math.round(Number(row.qty)) || 1);
     } else {
       set('product', null);
       set('productInfo', null);
-      set('unit', '');
     }
   };
 
   const typeDescription = (text) => {
     set('description', text);
-    // Typing over a picked product makes the row free text (no stock, no unit).
+    // Typing over a picked product makes the row free text (no stock).
     if (row.productInfo && text !== row.productInfo.name) {
       set('product', null);
       set('productInfo', null);
-      set('unit', '');
     }
   };
 
   const qtyHelper = rowErrors.qty?.message
-    ?? (overStock ? `Only ${formatNumber(available)} ${unit} in stock` : available !== undefined ? `${formatNumber(available)} ${unit} in stock` : ' ');
+    ?? (overStock ? `Only ${formatNumber(available)} in stock` : available !== undefined ? `${formatNumber(available)} in stock` : ' ');
 
   return (
     <Box
       sx={{
         display: 'grid',
         gridTemplateColumns: { xs: '1fr 1fr', md: GRID.md },
-        gap: 1.5,
+        gap: 1.25,
         alignItems: 'start',
         p: { xs: 1.5, md: 1.5 },
         border: { xs: 1, md: 0 },
@@ -125,9 +128,26 @@ const ItemRow = memo(function ItemRow({ index, control, setValue, errors, canRem
           onInputChange={typeDescription}
           error={Boolean(rowErrors.description)}
           helperText={rowErrors.description?.message ?? (row.product ? '' : row.description ? 'Free text: stock is not changed' : ' ')}
-          sx={{ '& .MuiInputLabel-root': { display: 'none' } }}
+          // No label at any size here, so no outline gap either.
+          sx={{ '& .MuiInputLabel-root': { display: 'none' }, '& .MuiOutlinedInput-notchedOutline legend': { maxWidth: '0.01px' } }}
         />
       </Box>
+
+      <Controller
+        name={`items.${index}.shadeNo`}
+        control={control}
+        render={({ field }) => (
+          <TextField
+            {...field}
+            size="small"
+            label="Shade no."
+            sx={NO_NOTCH}
+            error={Boolean(rowErrors.shadeNo)}
+            helperText={rowErrors.shadeNo?.message}
+            slotProps={{ htmlInput: { maxLength: 40, 'aria-label': `Shade number for item ${index + 1}` } }}
+          />
+        )}
+      />
 
       <Controller
         name={`items.${index}.qty`}
@@ -137,34 +157,20 @@ const ItemRow = memo(function ItemRow({ index, control, setValue, errors, canRem
             {...field}
             size="small"
             type="number"
+            // Narrow column on desktop: trim the inner padding so the number fits.
+            sx={{
+              ...NO_NOTCH,
+              '& .MuiOutlinedInput-root': { px: { md: 1 } },
+              '& .MuiOutlinedInput-input': { px: { md: 0.5 } },
+            }}
             label="Qty"
             error={Boolean(rowErrors.qty) || overStock}
             color={overStock ? 'warning' : undefined}
             helperText={qtyHelper}
             slotProps={{
-              inputLabel: { sx: { display: { md: 'none' } } },
-              input: { endAdornment: unit ? <InputAdornment position="end">{unit}</InputAdornment> : null, startAdornment: overStock ? <AlertTriangle size={16} color="currentColor" /> : null },
-              htmlInput: { step: fractional ? 0.001 : 1, min: 0, inputMode: fractional ? 'decimal' : 'numeric', style: { textAlign: 'right' }, 'aria-label': `Qty for item ${index + 1}` },
+              input: { startAdornment: overStock ? <AlertTriangle size={16} color="currentColor" /> : null },
+              htmlInput: { step: 1, min: 0, inputMode: 'numeric', style: { textAlign: 'right' }, 'aria-label': `Qty for item ${index + 1}` },
               formHelperText: { sx: { color: overStock && !rowErrors.qty ? 'warning.main' : undefined, mx: 0 } },
-            }}
-          />
-        )}
-      />
-
-      <Controller
-        name={`items.${index}.discountPercent`}
-        control={control}
-        render={({ field }) => (
-          <TextField
-            {...field}
-            size="small"
-            type="number"
-            label="Disc %"
-            error={Boolean(rowErrors.discountPercent)}
-            helperText={rowErrors.discountPercent?.message}
-            slotProps={{
-              inputLabel: { sx: { display: { md: 'none' } } },
-              htmlInput: { step: 0.01, min: 0, max: 100, inputMode: 'decimal', style: { textAlign: 'right' }, 'aria-label': `Discount for item ${index + 1}` },
             }}
           />
         )}
@@ -178,13 +184,32 @@ const ItemRow = memo(function ItemRow({ index, control, setValue, errors, canRem
             {...field}
             size="small"
             type="number"
+            sx={NO_NOTCH}
             label="Rate"
             error={Boolean(rowErrors.rate)}
             helperText={rowErrors.rate?.message}
             slotProps={{
-              inputLabel: { sx: { display: { md: 'none' } } },
               input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> },
               htmlInput: { step: 0.01, min: 0, inputMode: 'decimal', style: { textAlign: 'right' }, 'aria-label': `Rate for item ${index + 1}` },
+            }}
+          />
+        )}
+      />
+
+      <Controller
+        name={`items.${index}.discountPercent`}
+        control={control}
+        render={({ field }) => (
+          <TextField
+            {...field}
+            size="small"
+            type="number"
+            sx={NO_NOTCH}
+            label="Disc %"
+            error={Boolean(rowErrors.discountPercent)}
+            helperText={rowErrors.discountPercent?.message}
+            slotProps={{
+              htmlInput: { step: 0.01, min: 0, max: 100, inputMode: 'decimal', style: { textAlign: 'right' }, 'aria-label': `Discount for item ${index + 1}` },
             }}
           />
         )}

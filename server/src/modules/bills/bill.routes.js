@@ -19,6 +19,7 @@ import {
   updateBillSchema,
 } from './bill.validation.js';
 import * as service from './bill.service.js';
+import { roundMoney } from '../../utils/money.js';
 
 const router = Router();
 
@@ -144,10 +145,20 @@ router.put(
   '/:id',
   requirePermission(P.BILLS_EDIT),
   validate({ params: billIdParam, body: updateBillSchema }),
+  // Taking money with the edit also needs the payments permission.
+  (req, res, next) => {
+    const pay = req.body.payment;
+    return pay && (pay.amount > 0 || pay.useAdvance) ? requirePermission(P.PAYMENTS_RECORD)(req, res, next) : next();
+  },
   asyncHandler(async (req, res) => {
-    const { bill, changed, replayed, movedToAdvance } = await service.updateBill(req.params.id, req.body, actorContext(req));
+    const { bill, changed, replayed, movedToAdvance, payment } = await service.updateBill(req.params.id, req.body, actorContext(req));
     let message = changed || replayed ? `Bill ${bill.billNo} updated` : `No changes to save in bill ${bill.billNo}`;
     if (movedToAdvance) message += `. ₹${movedToAdvance} was returned to the customer's advance.`;
+    if (payment) {
+      const received = roundMoney(payment.cash + payment.advance);
+      if (received) message += `. ₹${received} recorded as paid.`;
+      if (payment.excess) message += ` ₹${payment.excess} added to the customer's advance.`;
+    }
     sendSuccess(res, { message, data: bill, meta: { changed, movedToAdvance: movedToAdvance ?? 0 } });
   }),
 );

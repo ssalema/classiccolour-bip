@@ -10,11 +10,11 @@ import { roundQty } from '../../utils/money.js';
 import { buildPaginationMeta, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
 import { assertStorageEnabled, destroyImage, uploadImage } from '../../utils/cloudinaryAssets.js';
 import { runInTransaction, runOnceInTransaction, isDuplicateKey } from '../../services/transaction.js';
-import { applyStockChanges, assertQtyFitsUnit, formatQty } from '../../services/inventory.js';
+import { applyStockChanges, formatQty } from '../../services/inventory.js';
 import { audit, createdByFields } from '../../services/audit.js';
 import { cached, invalidateCache, TAGS } from '../../services/cache.js';
 
-const LIST_FIELDS = 'name unit stock stockLevel lowStockThreshold purchasePrice sellingPrice image isActive lastPurchaseAt createdAt updatedAt';
+const LIST_FIELDS = 'name stock stockLevel lowStockThreshold purchasePrice sellingPrice image isActive lastPurchaseAt createdAt updatedAt';
 
 const nameTaken = () => ApiError.conflict('A product with this name already exists', [{ field: 'name', message: 'Name already in use' }]);
 
@@ -23,12 +23,11 @@ function searchFilter(search) {
   return wordPrefixFilter('nameWords', search) ?? { _id: null };
 }
 
-export async function listProducts({ page, limit, search, sort, order, stock, unit, status }) {
+export async function listProducts({ page, limit, search, sort, order, stock, status }) {
   const query = { ...searchFilter(search) };
   if (status !== 'all') query.isActive = status === 'active';
   if (stock === 'alert') query.stockLevel = { $in: [STOCK_LEVEL.LOW, STOCK_LEVEL.OUT] };
   else if (stock !== 'all') query.stockLevel = stock;
-  if (unit) query.unit = unit;
 
   let finder = Product.find(query);
   finder = sort === 'name'
@@ -72,7 +71,7 @@ export function productOptions({ search, includeInactive }) {
     .collation({ locale: 'en', strength: 2 })
     .sort({ name: 1 })
     .limit(15)
-    .select('name unit stock stockLevel purchasePrice sellingPrice image.url isActive')
+    .select('name stock stockLevel purchasePrice sellingPrice image.url isActive')
     .lean();
 }
 
@@ -83,7 +82,6 @@ export async function getProduct(id) {
 }
 
 export async function createProduct({ openingStock, ...body }, ctx) {
-  assertQtyFitsUnit(openingStock, body.unit, 'Opening stock');
   if (await Product.exists({ name: body.name }).collation({ locale: 'en', strength: 2 })) throw nameTaken();
 
   try {
@@ -106,7 +104,7 @@ export async function createProduct({ openingStock, ...body }, ctx) {
           { session },
         );
       }
-      await audit(ctx, { action: 'product.create', entity: 'Product', entityId: doc._id, label: doc.name, summary: openingStock ? `Opening stock ${formatQty(openingStock, doc.unit)}` : '' }, session);
+      await audit(ctx, { action: 'product.create', entity: 'Product', entityId: doc._id, label: doc.name, summary: openingStock ? `Opening stock ${formatQty(openingStock)}` : '' }, session);
       return doc._id;
     });
     invalidateCache(TAGS.STOCK);
@@ -125,15 +123,11 @@ export async function updateProduct(id, body, ctx) {
   const current = await Product.findById(id).lean();
   if (!current) throw ApiError.notFound('Product not found');
 
-  if (body.unit && body.unit !== current.unit) {
-    const used = await StockMovement.exists({ product: id });
-    if (used) throw ApiError.badRequest('The unit cannot be changed once the product has stock history.', [{ field: 'unit', message: 'Unit is locked' }]);
-  }
-  if (body.name !== current.name && (await Product.exists({ name: body.name, _id: { $ne: id } }).collation({ locale: 'en', strength: 2 }))) {
+  if (body.name !== undefined && body.name !== current.name && (await Product.exists({ name: body.name, _id: { $ne: id } }).collation({ locale: 'en', strength: 2 }))) {
     throw nameTaken();
   }
 
-  const fields = ['name', 'unit', 'lowStockThreshold', 'purchasePrice', 'sellingPrice', 'isActive'];
+  const fields = ['name', 'lowStockThreshold', 'purchasePrice', 'sellingPrice', 'isActive'];
   const set = {};
   const changes = [];
   for (const f of fields) {
@@ -232,14 +226,13 @@ const adjustmentRecorded = async (requestId) => Boolean(requestId && (await Stoc
 export async function adjustStock(id, { mode, qty, reason, requestId }, ctx) {
   if (await adjustmentRecorded(requestId)) return { product: await getProduct(id), duplicate: true };
   const { duplicate, result } = await runOnceInTransaction(requestId, adjustmentRecorded, async (session) => {
-    const product = await Product.findById(id).select('name unit stock').session(session).lean();
+    const product = await Product.findById(id).select('name stock').session(session).lean();
     if (!product) throw ApiError.notFound('Product not found');
-    assertQtyFitsUnit(qty, product.unit, 'Quantity');
 
     let delta = qty;
     if (mode === 'remove') delta = -qty;
     if (mode === 'set') delta = roundQty(qty - product.stock);
-    if (Math.abs(delta) < 0.0005) throw ApiError.badRequest(`Stock is already ${formatQty(product.stock, product.unit)}.`);
+    if (Math.abs(delta) < 0.0005) throw ApiError.badRequest(`Stock is already ${formatQty(product.stock)}.`);
 
     const updated = await applyStockChanges(
       [{ product: id, qty: delta }],
@@ -252,7 +245,7 @@ export async function adjustStock(id, { mode, qty, reason, requestId }, ctx) {
       entity: 'Product',
       entityId: id,
       label: product.name,
-      summary: `${delta > 0 ? '+' : ''}${formatQty(delta, product.unit)} → ${formatQty(after.stock, product.unit)} · ${reason}`,
+      summary: `${delta > 0 ? '+' : ''}${formatQty(delta)} → ${formatQty(after.stock)} · ${reason}`,
     }, session);
     return { delta };
   });
@@ -284,6 +277,6 @@ export function lowStockProducts(limit = 8) {
   return Product.find({ isActive: true, stockLevel: { $in: [STOCK_LEVEL.LOW, STOCK_LEVEL.OUT] } })
     .sort({ stock: 1, name: 1 })
     .limit(limit)
-    .select('name unit stock stockLevel lowStockThreshold image.url')
+    .select('name stock stockLevel lowStockThreshold image.url')
     .lean();
 }

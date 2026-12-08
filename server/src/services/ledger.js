@@ -9,6 +9,7 @@ import { createdByFields } from './audit.js';
 export const newBatchId = () => crypto.randomUUID();
 
 const ADVANCE_CHANGED = "The customer's advance balance changed while this was being saved. Please try again.";
+const OPENING_CHANGED = "The customer's opening balance changed while this was being saved. Please try again.";
 
 /**
  * Changes a customer's running balances in one atomic update.
@@ -17,6 +18,7 @@ const ADVANCE_CHANGED = "The customer's advance balance changed while this was b
 export async function adjustCustomer(customerId, deltas, session, { lastBillAt } = {}) {
   const inc = incrementStage({
     advanceBalance: deltas.advance ?? 0,
+    openingDue: deltas.openingDue ?? 0,
     'stats.billCount': deltas.billCount ?? 0,
     'stats.totalBilled': deltas.totalBilled ?? 0,
     'stats.totalPaid': deltas.totalPaid ?? 0,
@@ -29,6 +31,7 @@ export async function adjustCustomer(customerId, deltas, session, { lastBillAt }
 
   const filter = { _id: customerId };
   if ((deltas.advance ?? 0) < 0) filter.advanceBalance = { $gte: -deltas.advance - 0.004 };
+  if ((deltas.openingDue ?? 0) < 0) filter.openingDue = { $gte: -deltas.openingDue - 0.004 };
 
   const doc = await Customer.findOneAndUpdate(filter, pipeline, {
     returnDocument: 'after',
@@ -37,6 +40,7 @@ export async function adjustCustomer(customerId, deltas, session, { lastBillAt }
   }).lean();
   if (!doc) {
     if ((deltas.advance ?? 0) < 0) throw ApiError.conflict(ADVANCE_CHANGED);
+    if ((deltas.openingDue ?? 0) < 0) throw ApiError.conflict(OPENING_CHANGED);
     throw ApiError.notFound('Customer not found');
   }
   return doc;

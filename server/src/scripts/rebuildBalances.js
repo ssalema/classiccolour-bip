@@ -46,25 +46,35 @@ async function customers() {
               },
             },
           },
+          // Money and advance settled against the opening balance: the only ledger rows without a bill.
+          openingSettled: {
+            $sum: {
+              $cond: [{ $and: [{ $eq: ['$bill', null] }, { $in: ['$kind', [PAYMENT_KIND.BILL_PAYMENT, PAYMENT_KIND.ADVANCE_APPLIED]] }] }, '$amount', 0],
+            },
+          },
         },
       },
     ]),
   ]);
   const bills = new Map(billRows.map((r) => [String(r._id), r]));
-  const ledger = new Map(ledgerRows.map((r) => [String(r._id), r.advance]));
+  const ledger = new Map(ledgerRows.map((r) => [String(r._id), r]));
 
   let wrong = 0;
-  for await (const c of Customer.find().select('name advanceBalance stats lastBillAt').lean().cursor()) {
+  for await (const c of Customer.find().select('name advanceBalance openingBalance openingDue stats lastBillAt').lean().cursor()) {
     const b = bills.get(String(c._id)) ?? {};
+    const l = ledger.get(String(c._id)) ?? {};
+    const openingDue = roundMoney(Math.max(0, (c.openingBalance ?? 0) - (l.openingSettled ?? 0)));
     const want = {
-      advanceBalance: roundMoney(ledger.get(String(c._id)) ?? 0),
+      advanceBalance: roundMoney(l.advance ?? 0),
+      openingDue,
       'stats.billCount': b.billCount ?? 0,
       'stats.totalBilled': roundMoney(b.totalBilled ?? 0),
       'stats.totalPaid': roundMoney(b.totalPaid ?? 0),
-      'stats.outstanding': roundMoney(b.outstanding ?? 0),
+      'stats.outstanding': roundMoney((b.outstanding ?? 0) + openingDue),
     };
     const have = {
       advanceBalance: c.advanceBalance,
+      openingDue: c.openingDue,
       'stats.billCount': c.stats?.billCount,
       'stats.totalBilled': c.stats?.totalBilled,
       'stats.totalPaid': c.stats?.totalPaid,
@@ -116,11 +126,11 @@ async function products() {
   const rows = await StockMovement.aggregate([{ $group: { _id: '$product', stock: { $sum: '$qty' } } }]);
   const byId = new Map(rows.map((r) => [String(r._id), roundQty(r.stock)]));
   let wrong = 0;
-  for await (const p of Product.find().select('name unit stock lowStockThreshold').lean().cursor()) {
+  for await (const p of Product.find().select('name stock lowStockThreshold').lean().cursor()) {
     const want = byId.get(String(p._id)) ?? 0;
     if (!differs(p.stock, want, 0.0005)) continue;
     wrong += 1;
-    console.log(`  product ${p.name}: stock ${p.stock} → ${want} ${p.unit}`);
+    console.log(`  product ${p.name}: stock ${p.stock} → ${want}`);
     if (FIX) await Product.updateOne({ _id: p._id }, { $set: { stock: want, stockLevel: stockLevelOf(want, p.lowStockThreshold) } });
   }
   return wrong;

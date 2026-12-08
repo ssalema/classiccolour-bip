@@ -11,7 +11,7 @@ import { queryKeys } from '../../api/queryKeys';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { useBillActions } from '../../hooks/useBillActions';
 import { usePermission } from '../../hooks/usePermission';
-import { formatCurrency, formatDate, formatDateTime, formatNumber, formatPhone } from '../../utils/format';
+import { formatCurrency, formatDate, formatDateTime, formatNumber, formatPhone, roundMoney } from '../../utils/format';
 import { ROUTES } from '../../config/constants';
 import { P } from '../../config/permissions';
 import { cardPadding, radius } from '../../theme/theme';
@@ -21,9 +21,11 @@ import { PageError } from '../../components/common/PageError';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { PaymentDialog } from '../../components/common/PaymentDialog';
 import { PaymentStatusChip } from '../../components/common/StatusChip';
+import { GstChip } from '../../components/common/DocNumberCell';
 import { ScaledBillPreview } from '../../components/bill/ScaledBillPreview';
 import { DeleteBillDialog } from './DeleteBillDialog';
 import { BillExportMenu } from '../../components/bill/BillRowActions';
+import { MoreActionsMenu } from '../../components/common/MoreActionsMenu';
 import { ModificationHistory, PaymentHistory } from './BillHistory';
 
 function Field({ label, children }) {
@@ -51,11 +53,12 @@ function ItemsCard({ bill }) {
         <SectionHeader title="Items" subtitle={`${bill.items.length} ${bill.items.length === 1 ? 'item' : 'items'}`} />
       </Box>
       <TableContainer>
-        <Table size="small" aria-label="Bill items" sx={{ minWidth: 560 }}>
+        <Table size="small" aria-label="Bill items" sx={{ minWidth: 640 }}>
           <TableHead>
             <TableRow>
               <TableCell sx={{ width: { xs: 56, sm: 76 }, whiteSpace: 'nowrap' }}>Sr. No.</TableCell>
               <TableCell>Description</TableCell>
+              <TableCell sx={{ whiteSpace: 'nowrap' }}>Shade no.</TableCell>
               <TableCell align="right">Qty</TableCell>
               <TableCell align="right">Rate</TableCell>
               <TableCell align="right">Disc %</TableCell>
@@ -70,7 +73,8 @@ function ItemsCard({ bill }) {
                   {item.description}
                   {!item.product && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Free text</Typography>}
                 </TableCell>
-                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatNumber(item.qty)}{item.unit ? ` ${item.unit}` : ''}</TableCell>
+                <TableCell sx={{ overflowWrap: 'anywhere' }}>{item.shadeNo || 'NA'}</TableCell>
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatNumber(item.qty)}</TableCell>
                 <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatCurrency(item.rate)}</TableCell>
                 <TableCell align="right">{item.discountPercent ? formatNumber(item.discountPercent) : 'NA'}</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{formatCurrency(item.amount)}</TableCell>
@@ -83,6 +87,8 @@ function ItemsCard({ bill }) {
         <Row label="Subtotal" value={formatCurrency(bill.subtotal)} />
         {bill.itemDiscount > 0 && <Row label="Item discount" value={`− ${formatCurrency(bill.itemDiscount)}`} />}
         {bill.extraDiscount > 0 && <Row label="Extra discount" value={`− ${formatCurrency(bill.extraDiscount)}`} />}
+        {bill.gst?.enabled && <Row label={`CGST (${formatNumber(bill.gst.cgstPercent)}%)`} value={formatCurrency(bill.gst.cgst)} />}
+        {bill.gst?.enabled && <Row label={`SGST (${formatNumber(bill.gst.sgstPercent)}%)`} value={formatCurrency(bill.gst.sgst)} />}
         <Divider sx={{ my: 0.5 }} />
         <Row label="Total" value={formatCurrency(bill.total)} strong />
       </Box>
@@ -101,7 +107,7 @@ function PaymentSummary({ bill }) {
         {bill.advanceApplied > 0 && <Row label="Advance applied" value={formatCurrency(bill.advanceApplied)} />}
         <Divider sx={{ my: 0.5 }} />
         <Row
-          label="Due"
+          label="Pending"
           value={formatCurrency(bill.balanceDue)}
           strong
           tone={bill.balanceDue > 0 ? 'error.main' : 'success.main'}
@@ -166,31 +172,41 @@ export default function BillDetailPage() {
   const printing = actions.isBusy(bill, 'print');
 
   // A fragment, not a wrapper, so PageHeader can wrap each button.
-  // A single wrapper pushed Delete off-screen on phones.
+  // A single wrapper pushed buttons off-screen on phones.
   const headerActions = (
     <>
-      {can(P.BILLS_DELETE) && !deleted && (
-        <Button variant="outlined" color="error" startIcon={<Trash2 size={18} />} onClick={() => setDeleteOpen(true)}>
-          Delete
-        </Button>
-      )}
       <BillExportMenu bill={bill} actions={actions} variant="button" />
-      {can(P.BILLS_EDIT) && !deleted && (
-        <Button variant="outlined" component={RouterLink} to={ROUTES.billEdit(bill._id)} startIcon={<Pencil size={18} />}>
-          Edit
-        </Button>
-      )}
       {can(P.PAYMENTS_RECORD) && !deleted && bill.balanceDue > 0 && (
         <Button variant="contained" startIcon={<Banknote size={18} />} onClick={() => setPaymentOpen(true)}>
           Record payment
         </Button>
+      )}
+      {/* Secondary actions go in the ⋮ menu at the far right. */}
+      {!deleted && (
+        <MoreActionsMenu
+          ariaLabel={`More actions for ${bill.billNo}`}
+          items={[
+            can(P.BILLS_EDIT) && {
+              label: 'Edit',
+              icon: <Pencil size={18} />,
+              component: RouterLink,
+              to: ROUTES.billEdit(bill._id),
+            },
+            can(P.BILLS_DELETE) && {
+              label: 'Delete',
+              icon: <Trash2 size={18} />,
+              color: 'error',
+              onClick: () => setDeleteOpen(true),
+            },
+          ]}
+        />
       )}
     </>
   );
 
   return (
     <>
-      <PageHeader title={`Bill ${bill.billNo}`} subtitle={`${bill.customerName} · ${formatDate(bill.date)}`} breadcrumbs={crumbs} actions={headerActions} />
+      <PageHeader title={`Bill ${bill.billNo}`} breadcrumbs={crumbs} actions={headerActions} />
 
       {justSaved && !deleted && (
         <Alert
@@ -234,7 +250,7 @@ export default function BillDetailPage() {
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 420px' }, gap: 2.5, alignItems: 'start' }}>
         <Stack spacing={2.5} sx={{ minWidth: 0 }}>
           <Card sx={{ p: cardPadding }}>
-            <SectionHeader title="Bill details" />
+            <SectionHeader title="Bill details" action={<GstChip gst={bill.gst} />} />
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)' }, gap: 2 }}>
               <Field label="Bill no.">{bill.billNo}</Field>
               <Field label="Date">{formatDate(bill.date)}</Field>
@@ -246,7 +262,7 @@ export default function BillDetailPage() {
               <Field label="Contact">{formatPhone(bill.customerPhone)}</Field>
               <Field label="Delivery person">{bill.deliveryPerson?.name}</Field>
               <Field label="Delivery contact">{bill.deliveryPerson?.phone && formatPhone(bill.deliveryPerson.phone)}</Field>
-              <Field label="Address">{bill.customerAddress}</Field>
+              <Field label="Site address">{bill.siteAddress}</Field>
               <Field label="Created by">{bill.createdByName}</Field>
               {bill.notes && <Box sx={{ gridColumn: '1 / -1' }}><Field label="Notes">{bill.notes}</Field></Box>}
             </Box>
@@ -269,8 +285,9 @@ export default function BillDetailPage() {
         title="Record payment"
         subtitle={`${bill.billNo} · ${bill.customerName}`}
         due={bill.balanceDue}
-        toggle={advance > 0 ? { name: 'useAdvance', label: `Use customer's advance first (${formatCurrency(advance)})`, allowZero: true, default: true } : undefined}
-        note="Anything paid over the balance due is added to the customer's advance."
+        minDate={bill.date}
+        toggle={advance > 0 ? { name: 'useAdvance', label: `Use customer's advance first (${formatCurrency(advance)})`, allowZero: true, default: true, dueWhenOn: Math.max(0, roundMoney(bill.balanceDue - advance)) } : undefined}
+        note="Anything paid over the balance pending is added to the customer's advance."
         onSubmit={(values) => payMutation.mutateAsync(values)}
       />
 

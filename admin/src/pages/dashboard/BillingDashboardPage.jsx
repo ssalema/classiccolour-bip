@@ -3,7 +3,7 @@ import { Link as RouterLink } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Box, Button, Typography } from '@mui/material';
 import {
-  AlertTriangle, Clock, HandCoins, Package, PiggyBank, Plus, Receipt, ReceiptText, TrendingUp, Users, Wallet,
+  AlertTriangle, Banknote, Clock, Package, PiggyBank, Plus, Receipt, ReceiptText, TrendingUp, Users, Wallet,
 } from 'lucide-react';
 import { dashboardApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
@@ -20,6 +20,7 @@ import { formatCurrency, formatDate, formatNumber } from '../../utils/format';
 import { getErrorMessage } from '../../utils/errors';
 import { now } from '../../utils/appTime';
 import { formatQty } from '../products/format';
+import { RecordPaymentDialog } from '../bills/RecordPaymentDialog';
 import { DashGrid, KpiRow, ListCard, MONTH_LABELS, usePeriodParams, YearStepper } from './dashboardParts';
 
 const MODE_COLORS = { cash: 'chart.bar', upi: 'chart.bar2', card: 'info.main', bank: 'grey.500' };
@@ -38,11 +39,19 @@ function salesLabel({ period }) {
   }
 }
 
+/** Whether the current moment lies inside an ISO range (open ends allowed). */
+function includesNow({ from, to }) {
+  const t = now().valueOf();
+  return (!from || new Date(from).getTime() <= t) && (!to || t <= new Date(to).getTime());
+}
+
 export default function BillingDashboardPage() {
   const { can } = usePermission();
   const [period, setPeriod] = usePeriodParams(PERIODS.MONTHLY);
-  const [chartYear, setChartYear] = useState(now().year());
+  const [paymentOpen, setPaymentOpen] = useState(false);
   const range = resolveDateRange(period);
+  const [chartYear, setChartYear] = useState(now().year());
+  const todayInPeriod = includesNow(range);
 
   const overview = useQuery({
     queryKey: queryKeys.dashboard.billing(range),
@@ -73,13 +82,24 @@ export default function BillingDashboardPage() {
   }
 
   const kpis = [
-    { label: "Today's sales", value: formatCurrency(d?.today.sales), helper: `${formatCurrency(d?.today.collected)} collected · ${formatNumber(d?.today.bills)} bills`, icon: Receipt },
+    // Today only shows while today falls inside the selected period.
+    ...(todayInPeriod
+      ? [{ label: "Today's sales", value: formatCurrency(d?.today.sales), helper: `${formatCurrency(d?.today.collected)} collected · ${formatNumber(d?.today.bills)} bills`, icon: Receipt }]
+      : []),
     { label: salesLabel(period), value: formatCurrency(d?.period.sales), helper: label, icon: TrendingUp },
-    { label: 'Paid', value: formatCurrency(d?.period.collected), helper: d?.period.refunded ? `${formatCurrency(d.period.refunded)} refunded` : 'Cash, UPI, card and bank', icon: Wallet, tone: 'success' },
-    { label: 'Due', value: formatCurrency(d?.period.due), helper: `${formatNumber((d?.status.partial.count ?? 0) + (d?.status.unpaid.count ?? 0))} bills not fully paid`, icon: Clock, tone: 'error' },
+    { label: 'Amount Paid', value: formatCurrency(d?.period.paid), helper: `${formatNumber(d?.status.paid.count)} bills fully paid`, icon: Wallet, tone: 'success' },
+    { label: 'Amount Pending', value: formatCurrency(d?.period.due), helper: `${formatNumber((d?.status.partial.count ?? 0) + (d?.status.unpaid.count ?? 0))} bills not fully paid`, icon: Clock, tone: 'error' },
     { label: 'Bills', value: formatNumber(d?.period.bills), helper: `Average ${formatCurrency(d?.period.averageBill)}`, icon: ReceiptText, tone: 'info' },
-    { label: 'Total due (all customers)', value: formatCurrency(d?.balances.outstanding), helper: `${formatNumber(d?.balances.customersWithDue)} customers owe money`, icon: HandCoins, tone: 'error' },
-    { label: 'Advance held', value: formatCurrency(d?.balances.advance), helper: `${formatNumber(d?.balances.customersWithAdvance)} customers in credit`, icon: PiggyBank, tone: 'secondary' },
+    {
+      label: 'Advance received',
+      value: formatCurrency(d?.advance?.received),
+      helper: [
+        `${formatNumber(d?.advance?.customers)} customers`,
+        d?.advance?.used ? `${formatCurrency(d.advance.used)} used` : null,
+      ].filter(Boolean).join(' · '),
+      icon: PiggyBank,
+      tone: 'secondary',
+    },
   ];
 
   const months = (monthly.data?.months ?? []).map((m) => ({ ...m, label: MONTH_LABELS[m.month - 1] }));
@@ -100,10 +120,17 @@ export default function BillingDashboardPage() {
     <>
       <PageHeader
         title="Billing Dashboard"
-        subtitle={`Sales, collections and dues · ${label}`}
-        actions={can(P.BILLS_CREATE) && (
-          <Button variant="contained" component={RouterLink} to={ROUTES.BILL_CREATE} startIcon={<Plus size={18} />}>New bill</Button>
-        )}
+        subtitle="Sales, collections and pending"
+        actions={
+          <>
+            {can(P.BILLS_CREATE) && (
+              <Button variant="contained" component={RouterLink} to={ROUTES.BILL_CREATE} startIcon={<Plus size={18} />}>New bill</Button>
+            )}
+            {can(P.PAYMENTS_RECORD) && (
+              <Button variant="outlined" startIcon={<Banknote size={18} />} onClick={() => setPaymentOpen(true)}>Record payment</Button>
+            )}
+          </>
+        }
       />
       <Box sx={{ mb: 2.5, display: 'flex', justifyContent: { md: 'flex-end' } }}>
         <DateFilterBar value={period} onChange={setPeriod} />
@@ -130,7 +157,7 @@ export default function BillingDashboardPage() {
             { key: 'bills', label: 'Bills', format: formatNumber },
             { key: 'sales', label: 'Sales', format: formatCurrency },
             { key: 'collected', label: 'Paid', format: formatCurrency },
-            { key: 'due', label: 'Due', format: formatCurrency },
+            { key: 'due', label: 'Pending', format: formatCurrency },
           ]}
         />
         <ChartCard
@@ -151,7 +178,7 @@ export default function BillingDashboardPage() {
             { key: 'bills', label: 'Bills', format: formatNumber },
             { key: 'sales', label: 'Sales', format: formatCurrency },
             { key: 'collected', label: 'Paid', format: formatCurrency },
-            { key: 'due', label: 'Due', format: formatCurrency },
+            { key: 'due', label: 'Pending', format: formatCurrency },
           ]}
         />
       </DashGrid>
@@ -207,7 +234,7 @@ export default function BillingDashboardPage() {
             { key: 'label', label: 'Status' },
             { key: 'count', label: 'Bills', format: formatNumber },
             { key: 'amount', label: 'Amount', format: formatCurrency },
-            { key: 'due', label: 'Due', format: formatCurrency },
+            { key: 'due', label: 'Pending', format: formatCurrency },
           ]}
         />
       </DashGrid>
@@ -215,9 +242,10 @@ export default function BillingDashboardPage() {
       <DashGrid columns={{ xs: 'minmax(0,1fr)', md: 'repeat(2, minmax(0,1fr))' }}>
         <ListCard
           title="Recent bills"
+          subtitle={label}
           icon={ReceiptText}
           loading={loading}
-          empty="No bills yet"
+          empty="No bills in this period"
           viewAll={{ to: ROUTES.BILLS }}
           rows={(d?.recentBills ?? []).map((b) => ({
             key: b._id,
@@ -238,22 +266,23 @@ export default function BillingDashboardPage() {
             key: p.product ?? `${p.name}-${i}`,
             to: p.product ? ROUTES.productDetail(p.product) : undefined,
             primary: p.name,
-            secondary: `${formatQty(p.qty)}${p.unit ? ` ${p.unit}` : ''} sold · ${formatNumber(p.bills)} bills`,
+            secondary: `${formatQty(p.qty)} sold · ${formatNumber(p.bills)} bills`,
             end: formatCurrency(p.amount),
           }))}
         />
         <ListCard
-          title="Highest dues"
+          title="Highest pending"
+          subtitle={label}
           icon={Users}
           loading={loading}
-          empty="No customer owes money"
-          viewAll={{ to: `${ROUTES.CUSTOMERS}?filter=due`, label: 'All dues' }}
+          empty="Nothing pending on bills in this period"
+          viewAll={{ to: `${ROUTES.CUSTOMERS}?filter=due`, label: 'All pending' }}
           rows={(d?.topDue ?? []).map((c) => ({
             key: c._id,
             to: ROUTES.customerDetail(c._id),
             primary: c.name,
-            secondary: c.advanceBalance > 0 ? `${c.phone} · advance ${formatCurrency(c.advanceBalance)}` : c.phone,
-            end: <Typography variant="body2" sx={{ fontWeight: 600, color: 'error.main' }}>{formatCurrency(c.stats?.outstanding)}</Typography>,
+            secondary: `${c.phone} · ${formatNumber(c.bills)} bills`,
+            end: <Typography variant="body2" sx={{ fontWeight: 600, color: 'error.main' }}>{formatCurrency(c.due)}</Typography>,
           }))}
         />
         <ListCard
@@ -266,12 +295,13 @@ export default function BillingDashboardPage() {
             key: p._id,
             to: ROUTES.productDetail(p._id),
             primary: p.name,
-            secondary: `Alert at ${formatQty(p.lowStockThreshold)} ${p.unit}`,
-            end: `${formatQty(p.stock)} ${p.unit}`,
+            secondary: `Alert at ${formatQty(p.lowStockThreshold)}`,
+            end: formatQty(p.stock),
             endSub: <StockChip level={p.stockLevel} />,
           }))}
         />
       </DashGrid>
+      <RecordPaymentDialog open={paymentOpen} onClose={() => setPaymentOpen(false)} />
     </>
   );
 }

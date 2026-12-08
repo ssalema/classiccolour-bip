@@ -6,12 +6,29 @@ import { cardPadding, radius } from '../../theme/theme';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { EmptyState } from '../../components/common/TableStates';
 
-const MONEY_LABEL = /discount|total|amount|paid|due|rate|advance/i;
+const MONEY_LABEL = /discount|total|amount|paid|due|pending|rate|advance/i;
 
 const describeItem = (i) => {
-  const qty = `${formatNumber(i.qty)}${i.unit ? ` ${i.unit}` : ''}`;
+  const qty = formatNumber(i.qty);
   const disc = Number(i.discountPercent) ? ` less ${formatNumber(i.discountPercent)}%` : '';
   return `${i.description}: ${qty} × ${formatCurrency(i.rate)}${disc} = ${formatCurrency(i.amount)}`;
+};
+
+/**
+ * Older purchase entries saved an added item as "Name × 70 @ ₹84" and a removed one as
+ * "70 @ ₹84" under the label "Name removed". Read that text back into an item. The text has
+ * no discount, so it is taken from the row if the purchase still has it.
+ */
+const parseLegacyItem = (text, change, items) => {
+  const m = /^(?:(.+) × )?([\d.]+) @ ₹([\d.]+)$/.exec(String(text).trim());
+  if (!m) return null;
+  const description = m[1] ?? change.label.replace(/ removed$/, '');
+  const qty = Number(m[2]);
+  const rate = Number(m[3]);
+  const id = change.field?.split('.')[1];
+  const discountPercent = Number(items.find((i) => String(i._id) === id)?.discountPercent) || 0;
+  const amount = Math.round(qty * rate * (1 - discountPercent / 100) * 100) / 100;
+  return { description, qty, rate, discountPercent, amount };
 };
 
 /** Readable text for a history value: item snapshots, delivery person, money or plain text. */
@@ -33,8 +50,9 @@ function ChangeValue({ value, label }) {
     if ('name' in value || 'phone' in value) return [value.name, value.phone && formatPhone(value.phone)].filter(Boolean).join(' · ') || 'NA';
     return Object.entries(value).map(([k, v]) => `${k}: ${v}`).join(', ');
   }
-  if (typeof value === 'number') return MONEY_LABEL.test(label) ? formatCurrency(value) : formatNumber(value);
+  if (typeof value === 'number') return MONEY_LABEL.test(label) && !label.includes('%') ? formatCurrency(value) : formatNumber(value);
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return formatDateTime(value);
   return String(value);
 }
 
@@ -91,13 +109,13 @@ const HISTORY_ACTIONS = {
 };
 
 /** Edits, deletes and restores, with what changed in each. */
-export function ModificationHistory({ history = [] }) {
+export function ModificationHistory({ history = [], noun = 'bill', items = [] }) {
   const entries = [...history].sort((a, b) => new Date(b.at) - new Date(a.at));
   return (
     <Card sx={{ p: cardPadding }}>
-      <SectionHeader title="Modification history" subtitle="Every change made after the bill was saved." />
+      <SectionHeader title="Modification history" subtitle={`Every change made after the ${noun} was saved.`} />
       {entries.length === 0 ? (
-        <EmptyState icon={History} title="No changes" description="This bill hasn't been edited since it was saved." />
+        <EmptyState icon={History} title="No changes" description={`This ${noun} hasn't been edited since it was saved.`} />
       ) : (
         <Stack spacing={1.5}>
           {entries.map((h, idx) => (
@@ -111,7 +129,21 @@ export function ModificationHistory({ history = [] }) {
               {h.note && <Typography variant="body2" color="text.secondary" sx={{ mb: h.changes?.length ? 1 : 0 }}>{h.note}</Typography>}
               {h.changes?.length > 0 && (
                 <Box sx={{ display: 'grid', gap: 1 }}>
-                  {h.changes.map((c, i) => (
+                  {h.changes.map((c, i) => {
+                    // An added or removed line item has only one side: show it as a single line, not old → new.
+                    const lone = c.from == null ? c.to : c.to == null ? c.from : null;
+                    // Older purchase entries saved the item as plain text.
+                    const isItem = lone && (typeof lone === 'object' ? 'description' in lone : / (added|removed)$/.test(c.label));
+                    if (isItem) {
+                      return (
+                        // eslint-disable-next-line react/no-array-index-key
+                        <Box key={i} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '140px 1fr' }, gap: { xs: 0.25, sm: 1.5 }, typography: 'body2' }}>
+                          <Typography variant="body2" sx={{ fontWeight: 600 }}>{c.label}</Typography>
+                          <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{typeof lone === 'object' ? describeItem(lone) : (() => { const it = parseLegacyItem(lone, c, items); return it ? describeItem(it) : lone; })()}</Box>
+                        </Box>
+                      );
+                    }
+                    return (
                     // eslint-disable-next-line react/no-array-index-key
                     <Box key={i} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '140px 1fr 1fr' }, gap: { xs: 0.25, sm: 1.5 }, typography: 'body2' }}>
                       <Typography variant="body2" sx={{ fontWeight: 600 }}>{c.label}</Typography>
@@ -124,7 +156,8 @@ export function ModificationHistory({ history = [] }) {
                         <ChangeValue value={c.to} label={c.label} />
                       </Box>
                     </Box>
-                  ))}
+                    );
+                  })}
                 </Box>
               )}
             </Box>

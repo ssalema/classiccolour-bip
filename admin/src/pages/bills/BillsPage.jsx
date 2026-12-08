@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Box, Button, MenuItem, TextField, Typography } from '@mui/material';
-import { CircleDollarSign, Clock, Plus, ReceiptText, RotateCcw, Trash2, Wallet } from 'lucide-react';
+import { Banknote, CircleDollarSign, Clock, Plus, ReceiptText, RotateCcw, Trash2, Wallet, WalletCards } from 'lucide-react';
 import { billApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { resolveDateRange, describePeriod } from '../../utils/dateRange';
@@ -10,6 +10,7 @@ import { formatCurrency, formatDate, formatNumber, formatPhone } from '../../uti
 import { BILL_STATUS_FILTERS, ROUTES } from '../../config/constants';
 import { P } from '../../config/permissions';
 import { usePermission } from '../../hooks/usePermission';
+import { DocNumberCell } from '../../components/common/DocNumberCell';
 import { PageHeader } from '../../components/common/PageHeader';
 import { DateFilterBar } from '../../components/common/DateFilterBar';
 import { StatCard, StatGrid } from '../../components/common/StatCard';
@@ -24,6 +25,7 @@ import { useClampPage } from '../../hooks/useUrlState';
 import { useBillActions } from '../../hooks/useBillActions';
 import { BillRowActions } from '../../components/bill/BillRowActions';
 import { DeleteBillDialog } from './DeleteBillDialog';
+import { RecordPaymentDialog } from './RecordPaymentDialog';
 
 export default function BillsPage() {
   const params = useListParams({ withPeriod: true });
@@ -31,6 +33,7 @@ export default function BillsPage() {
   const { can } = usePermission();
   const actions = useBillActions();
   const [toDelete, setToDelete] = useState(null);
+  const [paymentOpen, setPaymentOpen] = useState(false);
 
   const range = resolveDateRange(params);
   const status = BILL_STATUS_FILTERS.some((s) => s.value === params.status) ? params.status : 'all';
@@ -66,7 +69,7 @@ export default function BillsPage() {
   );
 
   const columns = [
-    { key: 'billNo', label: 'Bill no.', sx: { fontWeight: 600, color: 'primary.main', whiteSpace: 'nowrap' } },
+    { key: 'billNo', label: 'Bill no.', render: (b) => <DocNumberCell number={b.billNo} gst={b.gst} /> },
     { key: 'date', label: 'Date', render: (b) => formatDate(b.date), sx: { whiteSpace: 'nowrap' } },
     {
       key: 'customer',
@@ -80,8 +83,9 @@ export default function BillsPage() {
       sx: { minWidth: 160 },
     },
     { key: 'total', label: 'Total', align: 'right', render: (b) => <Money value={b.total} strong /> },
-    { key: 'paid', label: 'Paid', align: 'right', render: (b) => <Money value={b.paidAmount + (b.advanceApplied ?? 0)} /> },
-    { key: 'due', label: 'Due', align: 'right', render: (b) => <Money value={b.balanceDue} tone="due" /> },
+    { key: 'paid', label: 'Paid', align: 'right', render: (b) => <Money value={b.paidAmount} /> },
+    { key: 'advance', label: 'Advance', align: 'right', render: (b) => <Money value={b.advanceApplied ?? 0} tone="credit" /> },
+    { key: 'due', label: 'Pending', align: 'right', render: (b) => <Money value={b.balanceDue} tone="due" /> },
     { key: 'status', label: 'Status', align: 'center', render: (b) => <PaymentStatusChip status={b.paymentStatus} /> },
     {
       key: 'actions',
@@ -97,15 +101,20 @@ export default function BillsPage() {
     <>
       <PageHeader
         title="Bills"
-        subtitle={`Every sale, its payments and what is still due · ${periodLabel}`}
+        subtitle="Every sale, its payments and what is still pending"
         actions={
           <>
+            {newBill}
+            {can(P.PAYMENTS_RECORD) && (
+              <Button variant="outlined" startIcon={<Banknote size={18} />} onClick={() => setPaymentOpen(true)}>
+                Record payment
+              </Button>
+            )}
             {can(P.BILLS_DELETE) && (
               <ActionIconButton title="Recycle bin" ariaLabel="Open recycle bin" size="md" component={RouterLink} to={ROUTES.BILL_RECYCLE_BIN}>
                 <Trash2 size={18} />
               </ActionIconButton>
             )}
-            {newBill}
           </>
         }
       />
@@ -114,10 +123,11 @@ export default function BillsPage() {
         <DateFilterBar value={params} onChange={params.setFilter} />
       </Box>
 
-      <StatGrid>
+      <StatGrid columns={5}>
         <StatCard label="Total billed" value={formatCurrency(summary?.totalAmount)} helper={periodLabel} icon={Wallet} loading={isLoading} />
-        <StatCard label="Paid" value={formatCurrency(summary?.collected)} helper="Cash + advance used" icon={CircleDollarSign} tone="success" loading={isLoading} />
-        <StatCard label="Due" value={formatCurrency(summary?.due)} helper="Still to collect on these bills" icon={Clock} tone="error" loading={isLoading} />
+        <StatCard label="Paid" value={formatCurrency(summary?.cashPaid)} helper="Money received on these bills" icon={CircleDollarSign} tone="success" loading={isLoading} />
+        <StatCard label="Advance used" value={formatCurrency(summary?.advanceUsed)} helper="Paid from customer advance" icon={WalletCards} tone="secondary" loading={isLoading} />
+        <StatCard label="Pending" value={formatCurrency(summary?.due)} helper="Still to collect on these bills" icon={Clock} tone="error" loading={isLoading} />
         <StatCard
           label="Bills"
           value={formatNumber(summary?.count)}
@@ -138,7 +148,7 @@ export default function BillsPage() {
         onRetry={refetch}
         onRowClick={(b) => navigate(ROUTES.billDetail(b._id))}
         rowLabel={(b) => `Open bill ${b.billNo}`}
-        minWidth={860}
+        minWidth={960}
         toolbar={
           <ListToolbar>
             <SearchField value={params.search} onSearch={params.setSearch} placeholder="Bill no., customer or contact" sx={{ maxWidth: { md: 380 } }} />
@@ -168,6 +178,7 @@ export default function BillsPage() {
       />
 
       <DeleteBillDialog bill={toDelete} onClose={() => setToDelete(null)} />
+      <RecordPaymentDialog open={paymentOpen} onClose={() => setPaymentOpen(false)} />
     </>
   );
 }

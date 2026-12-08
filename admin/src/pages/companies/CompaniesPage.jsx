@@ -21,12 +21,12 @@ import { useClampPage, useListState, useQueryParam } from '../../hooks/useUrlSta
 
 const FILTERS = [
   { value: 'all', label: 'All companies' },
-  { value: 'due', label: 'With dues' },
+  { value: 'due', label: 'With pending' },
 ];
 const SORTS = [
   { value: 'name', label: 'Name' },
   { value: 'lastPurchaseAt', label: 'Recent purchase' },
-  { value: 'outstanding', label: 'Highest due' },
+  { value: 'outstanding', label: 'Highest pending' },
   { value: 'totalPurchased', label: 'Highest purchases' },
   { value: 'createdAt', label: 'Recently added' },
 ];
@@ -80,7 +80,7 @@ export default function CompaniesPage() {
     { key: 'count', label: 'Purchases', align: 'right', render: (c) => formatNumber(c.stats?.purchaseCount) },
     { key: 'total', label: 'Total purchased', align: 'right', render: (c) => <Money value={c.stats?.totalPurchased} strong /> },
     { key: 'paid', label: 'Paid', align: 'right', render: (c) => <Money value={c.stats?.totalPaid} /> },
-    { key: 'due', label: 'Due', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
+    { key: 'due', label: 'Pending', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
     { key: 'last', label: 'Last purchase', render: (c) => formatDate(c.lastPurchaseAt), sx: { color: 'text.secondary', whiteSpace: 'nowrap' } },
   ];
 
@@ -95,7 +95,7 @@ export default function CompaniesPage() {
       <StatGrid>
         <StatCard label="Companies" value={formatNumber(summary?.companies)} icon={Building2} loading={isLoading} />
         <StatCard label="Total purchased" value={formatCurrency(summary?.purchased)} icon={ShoppingCart} tone="secondary" loading={isLoading} helper="All active purchases" />
-        <StatCard label="Total due" value={formatCurrency(summary?.outstanding)} icon={HandCoins} tone="error" loading={isLoading} helper="Still to pay suppliers" />
+        <StatCard label="Total pending" value={formatCurrency(summary?.outstanding)} icon={HandCoins} tone="error" loading={isLoading} helper="Still to pay suppliers" />
         <StatCard label="Showing" value={formatNumber(meta?.total)} icon={Truck} tone="info" loading={isLoading} helper={FILTERS.find((f) => f.value === filter)?.label} />
       </StatGrid>
 

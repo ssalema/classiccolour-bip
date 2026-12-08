@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { STOCK_LEVEL, UNIT_VALUES } from '../constants/index.js';
+import { STOCK_LEVEL } from '../constants/index.js';
 import { searchWords } from '../utils/query.js';
 import { actorFields, assetSchema } from './shared.js';
 
@@ -7,7 +7,6 @@ const productSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, minlength: 1, maxlength: 150 },
     nameWords: { type: [String], default: undefined, select: false },
-    unit: { type: String, enum: UNIT_VALUES, required: true },
     // Quantity on hand, rounded to 3 dp. Changed only through the inventory service.
     stock: { type: Number, default: 0 },
     // Derived from stock and threshold on every change, so alerts are an index lookup.

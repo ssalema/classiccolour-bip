@@ -143,6 +143,12 @@ export const theme = createTheme({
         // Wide tables scroll sideways on phones; keep momentum scrolling on older iOS.
         '.MuiTableContainer-root': { WebkitOverflowScrolling: 'touch' },
         '::selection': { backgroundColor: alpha(brand.main, 0.18) },
+        // No up/down spinner arrows on number fields anywhere: amounts and quantities are typed.
+        'input[type=number]': { MozAppearance: 'textfield', appearance: 'textfield' },
+        'input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner-spin-button': {
+          WebkitAppearance: 'none',
+          margin: 0,
+        },
       },
     },
     MuiTypography: {
