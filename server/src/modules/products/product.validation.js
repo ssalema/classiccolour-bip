@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MAX_QTY } from '../../constants/index.js';
-import { money, paginationQuery, requestId, requiredString } from '../../utils/validators.js';
+import { money, paginationQuery, percent, requestId, requiredString } from '../../utils/validators.js';
 
 const threshold = z.coerce
   .number({ error: 'Low-stock level must be a number' })
@@ -19,6 +19,8 @@ const productFields = {
   lowStockThreshold: threshold.optional(),
   purchasePrice: money('Purchase price').default(0),
   sellingPrice: money('Selling price').default(0),
+  // GST % filled into GST purchases; 0 = not set.
+  gstPercent: percent('GST').default(0),
   isActive: z.boolean().default(true),
 };
 
@@ -31,6 +33,7 @@ export const updateProductSchema = z.object({
   lowStockThreshold: threshold.optional(),
   purchasePrice: money('Purchase price').optional(),
   sellingPrice: money('Selling price').optional(),
+  gstPercent: percent('GST').optional(),
   isActive: z.boolean().optional(),
 });
 

@@ -10,6 +10,7 @@ import { useApiMutation } from '../../hooks/useApiMutation';
 import { applyServerErrors } from '../../utils/errors';
 import { DialogCloseButton } from '../../components/common/DialogCloseButton';
 import { DialogFooter } from '../../components/common/DialogFooter';
+import { GstRateSelect } from '../../components/common/GstRateSelect';
 
 const optionalNumber = (label, { whole = false } = {}) =>
   z.preprocess(
@@ -25,6 +26,7 @@ const schema = z
     name: z.string().trim().min(1, 'Product name is required').max(150, 'Name is too long'),
     purchasePrice: optionalNumber('Purchase price'),
     sellingPrice: optionalNumber('Selling price'),
+    gstPercent: optionalNumber('GST %'),
     lowStockThreshold: optionalNumber('Low-stock level', { whole: true }),
     openingStock: optionalNumber('Opening stock', { whole: true }),
   });
@@ -33,6 +35,7 @@ const toForm = (p) => ({
   name: p?.name ?? '',
   purchasePrice: p ? String(p.purchasePrice ?? '') : '',
   sellingPrice: p ? String(p.sellingPrice ?? '') : '',
+  gstPercent: p?.gstPercent || '',
   lowStockThreshold: p ? String(p.lowStockThreshold ?? '') : '',
   openingStock: '',
 });
@@ -42,7 +45,7 @@ const rupee = { input: { startAdornment: <InputAdornment position="start">₹</I
 /** Add or edit a product. Stock itself only changes through purchases, bills and stock adjustments. */
 export function ProductFormDialog({ open, onClose, product, onSaved }) {
   const isEdit = Boolean(product);
-  const { register, handleSubmit, reset, setError, formState: { errors, isSubmitting } } = useForm({
+  const { control, register, handleSubmit, reset, setError, formState: { errors, isSubmitting } } = useForm({
     resolver: zodResolver(schema),
     defaultValues: toForm(product),
   });
@@ -58,6 +61,7 @@ export function ProductFormDialog({ open, onClose, product, onSaved }) {
       name: v.name,
       purchasePrice: v.purchasePrice ?? 0,
       sellingPrice: v.sellingPrice ?? 0,
+      gstPercent: v.gstPercent ?? 0,
       ...(v.lowStockThreshold !== undefined ? { lowStockThreshold: v.lowStockThreshold } : {}),
       ...(isEdit ? {} : { openingStock: v.openingStock ?? 0 }),
     };
@@ -111,6 +115,7 @@ export function ProductFormDialog({ open, onClose, product, onSaved }) {
             error={Boolean(errors.sellingPrice)}
             helperText={errors.sellingPrice?.message || 'Per item; changes are kept in price history'}
           />
+          <GstRateSelect control={control} noneLabel="Not set" helperText="Filled in on GST purchases" />
           {!isEdit && (
             <TextField
               label="Opening stock"

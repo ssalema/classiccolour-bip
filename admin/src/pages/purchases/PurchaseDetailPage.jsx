@@ -53,13 +53,17 @@ function ItemsCard({ purchase }) {
   const hasDiscount = purchase.items.some((i) => rowDiscount(i) > 0);
   // Older purchases have no subtotal: their total is the plain sum of rows.
   const subtotal = purchase.subtotal ?? purchase.total;
+  // Product-wise GST: every row has its own rate and tax. Older GST purchases charged one rate on the whole amount.
+  const itemWise = Boolean(gst?.itemWise);
+  const taxable = roundMoney(purchase.items.reduce((t, i) => t + i.amount, 0));
+  const pct = (p) => `${formatNumber(p)}%`;
   return (
     <Card>
       <Box sx={{ p: cardPadding, pb: 0 }}>
         <SectionHeader title="Items" subtitle={`${formatNumber(purchase.items.length)} product${purchase.items.length === 1 ? '' : 's'}`} />
       </Box>
       <TableContainer>
-        <Table size="small" aria-label="Purchase items" sx={{ minWidth: 480 }}>
+        <Table size="small" aria-label="Purchase items" sx={{ minWidth: itemWise ? 820 : 480 }}>
           <TableHead>
             <TableRow>
               <TableCell sx={{ width: { xs: 56, sm: 76 }, whiteSpace: 'nowrap' }}>Sr. No.</TableCell>
@@ -67,6 +71,14 @@ function ItemsCard({ purchase }) {
               <TableCell align="right">Qty</TableCell>
               <TableCell align="right">Rate</TableCell>
               {hasDiscount && <TableCell align="right">Discount</TableCell>}
+              {itemWise && (
+                <>
+                  <TableCell align="right">Taxable</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>GST %</TableCell>
+                  <TableCell align="right">CGST</TableCell>
+                  <TableCell align="right">SGST</TableCell>
+                </>
+              )}
               <TableCell align="right">Amount</TableCell>
             </TableRow>
           </TableHead>
@@ -78,7 +90,21 @@ function ItemsCard({ purchase }) {
                 <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatNumber(i.qty)}</TableCell>
                 <TableCell align="right"><Money value={i.rate} /></TableCell>
                 {hasDiscount && <TableCell align="right" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{rowDiscount(i) > 0 ? formatCurrency(rowDiscount(i)) : '—'}</TableCell>}
-                <TableCell align="right"><Money value={i.amount} strong /></TableCell>
+                {itemWise && (
+                  <>
+                    <TableCell align="right"><Money value={i.amount} /></TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{pct(i.gstPercent ?? 0)}</TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                      <Money value={i.cgst ?? 0} />
+                      <Typography variant="caption" color="text.secondary" component="div">{pct((i.gstPercent ?? 0) / 2)}</Typography>
+                    </TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                      <Money value={i.sgst ?? 0} />
+                      <Typography variant="caption" color="text.secondary" component="div">{pct((i.gstPercent ?? 0) / 2)}</Typography>
+                    </TableCell>
+                  </>
+                )}
+                <TableCell align="right"><Money value={itemWise ? roundMoney(i.amount + (i.taxAmount ?? 0)) : i.amount} strong /></TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -90,8 +116,10 @@ function ItemsCard({ purchase }) {
             <>
               <TotalLine label="Subtotal"><Money value={subtotal} /></TotalLine>
               {purchase.discount > 0 && <TotalLine label="Discount"><Typography variant="body2" sx={{ color: 'success.main', fontVariantNumeric: 'tabular-nums' }}>− {formatCurrency(purchase.discount)}</Typography></TotalLine>}
-              {gst && <TotalLine label={`CGST (${gst.cgstPercent}%)`}><Money value={gst.cgst} /></TotalLine>}
-              {gst && <TotalLine label={`SGST (${gst.sgstPercent}%)`}><Money value={gst.sgst} /></TotalLine>}
+              {itemWise && <TotalLine label="Taxable amount"><Money value={taxable} /></TotalLine>}
+              {gst && <TotalLine label={itemWise ? 'CGST' : `CGST (${gst.cgstPercent}%)`}><Money value={gst.cgst} /></TotalLine>}
+              {gst && <TotalLine label={itemWise ? 'SGST' : `SGST (${gst.sgstPercent}%)`}><Money value={gst.sgst} /></TotalLine>}
+              {itemWise && <TotalLine label="Total GST"><Money value={roundMoney(gst.cgst + gst.sgst)} /></TotalLine>}
               {purchase.roundOff ? (
                 <TotalLine label="Round off">
                   <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatRoundOff(purchase.roundOff)}</Typography>

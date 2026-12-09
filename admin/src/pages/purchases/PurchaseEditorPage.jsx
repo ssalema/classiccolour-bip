@@ -34,7 +34,8 @@ import { applyRoundOff } from '../bills/billMath';
 const MAX_QTY = 100000;
 // `product` is a saved product; `productName` is the typed text (a new product when nothing is picked).
 // `discountAmount` is rupees off the whole row, not per unit.
-const emptyRow = () => ({ _id: undefined, product: null, productName: '', qty: '', rate: '', discountAmount: '' });
+// `gstPercent` is the row's own GST rate, used only when the purchase has GST on.
+const emptyRow = () => ({ _id: undefined, product: null, productName: '', qty: '', rate: '', discountAmount: '', gstPercent: '' });
 /** Rows a new purchase starts with. Rows left empty are skipped on save. */
 const DEFAULT_ROWS = 5;
 /** A row nobody has typed into (or picked a product for). */
@@ -45,27 +46,50 @@ const sentRowIndexes = (rows = []) => rows.flatMap((row, index) => (isBlankRow(r
 const remapItemField = (field, indexes) =>
   field.replace(/^items\.(\d+)(?=\.|$)/, (match, n) => (indexes[Number(n)] === undefined ? match : `items.${indexes[Number(n)]}`));
 const ITEM_GRID = 'minmax(0, 3fr) minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.3fr) 40px';
+// With GST on, each row also shows its taxable amount, GST % and tax. The columns get a minimum
+// width and the list scrolls sideways on narrower screens, rather than squeezing the inputs.
+const GST_ITEM_GRID = 'minmax(170px, 2.6fr) minmax(64px, 0.8fr) minmax(92px, 1.1fr) minmax(88px, 1fr) minmax(88px, 1fr) minmax(92px, 1fr) minmax(104px, 1.1fr) minmax(92px, 1.1fr) 40px';
+const GST_GRID_MIN_WIDTH = 900;
+const ITEM_HEADERS = ['Product', 'Qty', 'Rate', 'Discount ₹', 'Amount', ''];
+const GST_ITEM_HEADERS = ['Product', 'Qty', 'Rate', 'Discount ₹', 'Taxable', 'GST %', 'Tax', 'Amount', ''];
 const num = (v) => Number(v) || 0;
-/** qty × rate less the row's rupee discount, to the paisa (same rule as the server). */
 /** A saved row's discount in rupees: older purchases stored a %, which is turned into the rupees it took off. */
 const legacyDiscount = (i) => roundMoney(num(i.discountAmount) + roundMoney(num(i.qty) * num(i.rate)) - roundMoney(num(i.qty) * num(i.rate) * (1 - num(i.discountPercent) / 100)));
+/** qty × rate less the row's rupee discount, to the paisa (same rule as the server): the row's taxable amount. */
 const rowAmount = (qty, rate, discountAmount) => roundMoney(Math.max(0, roundMoney(num(qty) * num(rate)) - roundMoney(num(discountAmount))));
-
-/** Same rule as the server: row discounts first, then GST (half CGST, half SGST) on the amount after discount. */
-function purchaseTotals(items = [], { gstEnabled, gstPercent, roundOff = 'none' } = {}) {
-  const subtotal = roundMoney(items.reduce((t, i) => t + roundMoney(num(i.qty) * num(i.rate)), 0));
-  const net = roundMoney(items.reduce((t, i) => t + rowAmount(i.qty, i.rate, i.discountAmount), 0));
+/** A row's GST on its taxable amount, half CGST and half SGST, each to the paisa (same rule as the server). */
+const rowTax = (taxable, gstPercent, gstEnabled) => {
   const half = gstEnabled ? num(gstPercent) / 2 : 0;
-  const cgst = roundMoney((net * half) / 100);
+  const cgst = roundMoney((taxable * half) / 100);
+  return { half, cgst, sgst: cgst, tax: roundMoney(cgst * 2) };
+};
+
+/**
+ * Same rule as the server: row discounts first, then each row's GST at its own rate on its taxable
+ * amount. CGST and SGST are the sums of the rows' halves; the total is taxable + tax (+ round off).
+ */
+function purchaseTotals(items = [], { gstEnabled, roundOff = 'none' } = {}) {
+  let subtotal = 0;
+  let net = 0;
+  let cgst = 0;
+  for (const i of items) {
+    const taxable = rowAmount(i.qty, i.rate, i.discountAmount);
+    subtotal += roundMoney(num(i.qty) * num(i.rate));
+    net += taxable;
+    cgst += rowTax(taxable, i.gstPercent, gstEnabled).cgst;
+  }
+  subtotal = roundMoney(subtotal);
+  net = roundMoney(net);
+  cgst = roundMoney(cgst);
   const rounding = applyRoundOff(roundMoney(net + 2 * cgst), roundOff);
-  return { subtotal, discount: roundMoney(subtotal - net), net, half, cgst, sgst: cgst, rounding, roundOff: rounding.roundOff, total: rounding.total };
+  return {
+    subtotal, discount: roundMoney(subtotal - net), net, cgst, sgst: cgst, tax: roundMoney(2 * cgst), rounding, roundOff: rounding.roundOff, total: rounding.total,
+  };
 }
 
 // `gstin` is not a purchase field: the server sends it when a GST purchase's company has no GSTIN, and the company form opens instead.
 const needsGstinError = (error) => (error?.response?.data?.errors ?? []).some((e) => e?.field === 'gstin');
 const GSTIN_NOTE = "A GST purchase needs the company's GSTIN. Add it to continue.";
-
-const percentField = (label) => z.coerce.number({ error: `Enter ${label}` }).min(0, 'Cannot be negative').max(100, 'Max 100%');
 
 const itemSchema = z
   .object({
@@ -75,6 +99,8 @@ const itemSchema = z
     qty: z.coerce.number({ error: 'Enter qty' }).int('Whole numbers only').gt(0, 'Qty must be more than 0').max(MAX_QTY, 'Too large'),
     rate: z.coerce.number({ error: 'Enter rate' }).min(0, 'Rate cannot be negative'),
     discountAmount: z.coerce.number({ error: 'Enter discount' }).min(0, 'Cannot be negative'),
+    // Blank = no rate chosen; required only when GST is on (checked on the whole form below).
+    gstPercent: z.coerce.number().min(0, 'Cannot be negative').max(100, 'Max 100%'),
   })
   .superRefine((row, ctx) => {
     if (!row.product && !row.productName) ctx.addIssue({ code: 'custom', path: ['product'], message: 'Choose or type a product' });
@@ -101,10 +127,10 @@ const schema = z
         });
         if (!filled) ctx.addIssue({ code: 'custom', message: 'Add at least one product' });
       })
-      .transform((rows) => rows.filter((row) => !isBlankRow(row)).map((row) => itemSchema.parse(row))),
+      // `row` keeps the form row index, so form-level errors land on the right row.
+      .transform((rows) => rows.flatMap((row, index) => (isBlankRow(row) ? [] : [{ ...itemSchema.parse(row), row: index }]))),
     notes: z.string().trim().max(300, 'Too long'),
     gstEnabled: z.boolean(),
-    gstPercent: percentField('GST %'),
     roundOff: z.enum(['none', 'down', 'up']),
     paidAmount: z.coerce.number().min(0, 'Cannot be negative'),
     mode: z.enum(PAYMENT_MODES),
@@ -112,7 +138,9 @@ const schema = z
   })
   .superRefine((v, ctx) => {
     if (!v.company) ctx.addIssue({ code: 'custom', path: ['company'], message: 'Choose a company' });
-    if (v.gstEnabled && v.gstPercent <= 0) ctx.addIssue({ code: 'custom', path: ['gstPercent'], message: 'Choose the GST %' });
+    if (v.gstEnabled) {
+      v.items.forEach((i) => i.gstPercent > 0 || ctx.addIssue({ code: 'custom', path: ['items', i.row, 'gstPercent'], message: 'Choose GST %' }));
+    }
     const { total } = purchaseTotals(v.items, v);
     if (v.paidAmount > total + 0.004) ctx.addIssue({ code: 'custom', path: ['paidAmount'], message: `Cannot be more than ${formatCurrency(total)}` });
   });
@@ -165,14 +193,28 @@ function CompanyField({ value, onChange, error, disabled, onAddNew }) {
   );
 }
 
-function ItemRow({ index, control, register, errors, remove, canRemove, setValue, onEnter }) {
+/** A worked-out figure in an item row (taxable, tax, amount). On phones, where there is no header row, it carries its own label. */
+function RowFigure({ label, value, strong = false, children }) {
+  return (
+    <Box sx={{ minHeight: 40, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: { xs: 'flex-start', md: 'flex-end' }, textAlign: { md: 'right' }, minWidth: 0 }}>
+      <Typography variant="caption" color="text.secondary" sx={{ display: { md: 'none' } }}>{label}</Typography>
+      <Typography variant={strong ? 'body1' : 'body2'} sx={{ fontWeight: strong ? 600 : 500, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{value}</Typography>
+      {children}
+    </Box>
+  );
+}
+
+function ItemRow({ index, control, register, errors, remove, canRemove, setValue, onEnter, gstEnabled }) {
   const product = useWatch({ control, name: `items.${index}.product` });
   const productName = useWatch({ control, name: `items.${index}.productName` });
   const qty = useWatch({ control, name: `items.${index}.qty` });
   const rate = useWatch({ control, name: `items.${index}.rate` });
   const discountAmount = useWatch({ control, name: `items.${index}.discountAmount` });
+  const gstPercent = useWatch({ control, name: `items.${index}.gstPercent` });
   const rowErrors = errors?.items?.[index];
+  // Taxable amount: qty × rate − discount. GST is charged on it at this row's own rate.
   const amount = rowAmount(qty, rate, discountAmount);
+  const tax = rowTax(amount, gstPercent, gstEnabled);
 
   return (
     <Box
@@ -180,9 +222,9 @@ function ItemRow({ index, control, register, errors, remove, canRemove, setValue
       onKeyDown={(e) => itemRowKeyDown(e, index, onEnter)}
       sx={{
         display: 'grid',
-        gap: 1.5,
+        gap: gstEnabled ? 1.25 : 1.5,
         alignItems: 'start',
-        gridTemplateColumns: { xs: '1fr 1fr', md: ITEM_GRID },
+        gridTemplateColumns: { xs: '1fr 1fr', md: gstEnabled ? GST_ITEM_GRID : ITEM_GRID },
         p: { xs: 1.5, md: 0 },
         border: { xs: 1, md: 0 },
         borderColor: 'divider',
@@ -207,14 +249,20 @@ function ItemRow({ index, control, register, errors, remove, canRemove, setValue
             setValue(`items.${index}.productName`, text, { shouldDirty: true });
             // Typing over a picked product makes the row a typed name again.
             if (product && text !== product.name) setValue(`items.${index}.product`, null, { shouldDirty: true });
-            // Clearing the product clears the rate that came with it.
-            if (!text.trim()) setValue(`items.${index}.rate`, '', { shouldDirty: true });
+            // Clearing the product clears the rate and GST % that came with it.
+            if (!text.trim()) {
+              setValue(`items.${index}.rate`, '', { shouldDirty: true });
+              setValue(`items.${index}.gstPercent`, '', { shouldDirty: true });
+            }
           }}
           onChange={(p) => {
             setValue(`items.${index}.product`, p, { shouldDirty: true, shouldValidate: Boolean(rowErrors) });
             if (p) setValue(`items.${index}.productName`, p.name, { shouldDirty: true });
-            // Prefill the latest cost; the rate stays editable.
+            // Prefill the latest cost and the product's GST %; both stay editable.
             if (p && !(Number(rate) > 0)) setValue(`items.${index}.rate`, p.purchasePrice ?? 0, { shouldDirty: true });
+            if (p && Number(p.gstPercent) > 0 && !(Number(gstPercent) > 0)) {
+              setValue(`items.${index}.gstPercent`, Number(p.gstPercent), { shouldDirty: true, shouldValidate: Boolean(rowErrors?.gstPercent) });
+            }
           }}
         />
       </Box>
@@ -247,9 +295,24 @@ function ItemRow({ index, control, register, errors, remove, canRemove, setValue
           htmlInput: { step: 0.01, min: 0, inputMode: 'decimal', 'aria-label': `Discount in rupees for row ${index + 1}` },
         }}
       />
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: { xs: 'flex-start', md: 'flex-end' }, height: 40, gridColumn: { xs: '1 / 2', md: 'auto' } }}>
-        <Typography sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(amount)}</Typography>
-      </Box>
+      {gstEnabled ? (
+        <>
+          <RowFigure label="Taxable" value={formatCurrency(amount)} />
+          <GstRateSelect control={control} name={`items.${index}.gstPercent`} helperText={null} ariaLabel={`GST % for row ${index + 1}`} />
+          <RowFigure label="Tax" value={formatCurrency(tax.tax)}>
+            {tax.cgst > 0 && (
+              <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.35, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                CGST {formatCurrency(tax.cgst)}<br />SGST {formatCurrency(tax.sgst)}
+              </Typography>
+            )}
+          </RowFigure>
+          <RowFigure label="Amount" value={formatCurrency(roundMoney(amount + tax.tax))} strong />
+        </>
+      ) : (
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: { xs: 'flex-start', md: 'flex-end' }, height: 40, gridColumn: { xs: '1 / 2', md: 'auto' } }}>
+          <Typography sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(amount)}</Typography>
+        </Box>
+      )}
       <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
         <Tooltip title={canRemove ? 'Remove row' : 'At least one row is needed'}>
           <span>
@@ -264,14 +327,24 @@ function ItemRow({ index, control, register, errors, remove, canRemove, setValue
 }
 
 function toForm(purchase) {
+  const gstEnabled = Boolean(purchase.gst?.enabled);
+  // Purchases saved before product-wise GST charged one rate on everything: each row starts with that rate.
+  const purchaseRate = gstEnabled ? num(purchase.gst.percent ?? num(purchase.gst.cgstPercent) + num(purchase.gst.sgstPercent)) : 0;
   return {
     company: { _id: purchase.company, name: purchase.companyName },
     invoiceNo: purchase.invoiceNo ?? '',
     date: appTime(purchase.date),
-    items: padRows(purchase.items.map((i) => ({ _id: i._id, product: { _id: i.product, name: i.productName, stock: i.currentStock }, productName: i.productName, qty: i.qty, rate: i.rate, discountAmount: legacyDiscount(i) || '' }))),
+    items: padRows(purchase.items.map((i) => ({
+      _id: i._id,
+      product: { _id: i.product, name: i.productName, stock: i.currentStock, gstPercent: i.productGstPercent },
+      productName: i.productName,
+      qty: i.qty,
+      rate: i.rate,
+      discountAmount: legacyDiscount(i) || '',
+      gstPercent: gstEnabled ? (i.gstPercent ?? purchaseRate) || '' : '',
+    }))),
     notes: purchase.notes ?? '',
-    gstEnabled: Boolean(purchase.gst?.enabled),
-    gstPercent: purchase.gst?.enabled ? purchase.gst.percent ?? purchase.gst.cgstPercent + purchase.gst.sgstPercent : '',
+    gstEnabled,
     roundOff: roundOffModeOf(purchase.roundOff),
     paidAmount: 0,
     mode: 'cash',
@@ -280,7 +353,7 @@ function toForm(purchase) {
 }
 
 const NEW_DEFAULTS = () => ({
-  company: null, invoiceNo: '', date: now(), items: padRows([]), notes: '', gstEnabled: false, gstPercent: '', roundOff: 'none', paidAmount: '', mode: 'cash', reference: '',
+  company: null, invoiceNo: '', date: now(), items: padRows([]), notes: '', gstEnabled: false, roundOff: 'none', paidAmount: '', mode: 'cash', reference: '',
 });
 
 function Editor({ purchase }) {
@@ -328,9 +401,14 @@ function Editor({ purchase }) {
   };
   const items = useWatch({ control, name: 'items' });
   const gstEnabled = useWatch({ control, name: 'gstEnabled' });
-  const gstPercent = useWatch({ control, name: 'gstPercent' });
   const roundOff = useWatch({ control, name: 'roundOff' });
-  const totals = purchaseTotals(items, { gstEnabled, gstPercent, roundOff });
+  const totals = purchaseTotals(items, { gstEnabled, roundOff });
+  /** Switching GST on fills each empty GST % from the row's product, where the product has one saved. */
+  const fillGstFromProducts = () => {
+    getValues('items').forEach((row, index) => {
+      if (!(num(row.gstPercent) > 0) && num(row.product?.gstPercent) > 0) setValue(`items.${index}.gstPercent`, num(row.product.gstPercent), { shouldDirty: true });
+    });
+  };
   const { total } = totals;
   // Rows with a product picked or typed; empty rows don't count.
   const productCount = (items ?? []).filter((i) => i.product || i.productName?.trim()).length;
@@ -399,8 +477,8 @@ function Editor({ purchase }) {
         return;
       }
     }
-    const rows = v.items.map((i) => ({ ...(i._id ? { _id: i._id } : {}), ...(i.product ? { product: i.product._id } : { productName: i.productName }), qty: Number(i.qty), rate: roundMoney(i.rate), discountPercent: 0, discountAmount: roundMoney(i.discountAmount) }));
-    const gst = { enabled: v.gstEnabled, percent: v.gstEnabled ? num(v.gstPercent) : 0 };
+    const rows = v.items.map((i) => ({ ...(i._id ? { _id: i._id } : {}), ...(i.product ? { product: i.product._id } : { productName: i.productName }), qty: Number(i.qty), rate: roundMoney(i.rate), discountPercent: 0, discountAmount: roundMoney(i.discountAmount), gstPercent: v.gstEnabled ? num(i.gstPercent) : 0 }));
+    const gst = { enabled: v.gstEnabled };
     const body = isEdit
       ? { invoiceNo: v.invoiceNo, date: toIsoDate(v.date), items: rows, gst, roundOff: v.roundOff, notes: v.notes, updatedAt: loadedVersion.current, requestId: requestId.current }
       : {
@@ -468,15 +546,22 @@ function Editor({ purchase }) {
               title="Items"
               subtitle="Pick a product, or type a new name: it is added to your catalogue when you save."
             />
-            <Box sx={{ display: { xs: 'none', md: 'grid' }, gridTemplateColumns: ITEM_GRID, gap: 1.5, px: 0, pb: 1, mb: 1.5, borderBottom: 1, borderColor: 'divider' }}>
-              {['Product', 'Qty', 'Rate', 'Discount ₹', 'Amount', ''].map((h, i) => (
-                <Typography key={i} variant="overline" color="text.secondary" sx={{ textAlign: i === 4 ? 'right' : 'left', pl: i === 0 ? 3.25 : 0 }}>{h}</Typography>
-              ))}
-            </Box>
-            <Box ref={rowsRef} sx={{ display: 'grid', gap: { xs: 1.5, md: 2 } }}>
-              {fields.map((f, index) => (
-                <ItemRow key={f.id} index={index} control={control} register={register} errors={errors} remove={remove} canRemove={fields.length > 1} setValue={setValue} onEnter={handleEnter} />
-              ))}
+            {/* With GST on the rows are wider than the card on smaller screens: they scroll sideways, header included. */}
+            <Box sx={{ overflowX: { md: gstEnabled ? 'auto' : 'visible' }, mx: { md: gstEnabled ? -0.5 : 0 }, px: { md: gstEnabled ? 0.5 : 0 }, pt: { md: gstEnabled ? 0.75 : 0 }, pb: { md: gstEnabled ? 1 : 0 } }}>
+              <Box sx={{ minWidth: { md: gstEnabled ? GST_GRID_MIN_WIDTH : 0 } }}>
+                <Box sx={{ display: { xs: 'none', md: 'grid' }, gridTemplateColumns: gstEnabled ? GST_ITEM_GRID : ITEM_GRID, gap: gstEnabled ? 1.25 : 1.5, px: 0, pb: 1, mb: 1.5, borderBottom: 1, borderColor: 'divider' }}>
+                  {(gstEnabled ? GST_ITEM_HEADERS : ITEM_HEADERS).map((h, i, all) => {
+                    // Worked-out figures (taxable, tax, amount) are right-aligned like their values.
+                    const right = gstEnabled ? [4, 6, 7].includes(i) : i === all.length - 2;
+                    return <Typography key={h || i} variant="overline" color="text.secondary" sx={{ textAlign: right ? 'right' : 'left', pl: i === 0 ? 3.25 : 0, whiteSpace: 'nowrap' }}>{h}</Typography>;
+                  })}
+                </Box>
+                <Box ref={rowsRef} sx={{ display: 'grid', gap: { xs: 1.5, md: 2 } }}>
+                  {fields.map((f, index) => (
+                    <ItemRow key={f.id} index={index} control={control} register={register} errors={errors} remove={remove} canRemove={fields.length > 1} setValue={setValue} onEnter={handleEnter} gstEnabled={gstEnabled} />
+                  ))}
+                </Box>
+              </Box>
             </Box>
             {errors.items?.message && <Typography color="error" variant="body2" sx={{ mt: 1 }}>{errors.items.message}</Typography>}
             <Button sx={{ mt: 2 }} startIcon={<Plus size={16} />} onClick={addRow}>Add another product</Button>
@@ -509,6 +594,7 @@ function Editor({ purchase }) {
                       checked={field.value}
                       onChange={(e) => {
                         field.onChange(e.target.checked);
+                        if (e.target.checked) fillGstFromProducts();
                         if (e.target.checked && gstinMissing) openGstinForm(companyQuery.data);
                       }}
                     />
@@ -530,9 +616,15 @@ function Editor({ purchase }) {
                 ) : gstin ? (
                   <SummaryLine label="Company GSTIN" value={gstin} />
                 ) : null}
-                <GstRateSelect control={control} />
-                <SummaryLine label={`CGST (${totals.half}%)`} value={formatCurrency(totals.cgst)} />
-                <SummaryLine label={`SGST (${totals.half}%)`} value={formatCurrency(totals.sgst)} />
+                <Typography variant="caption" color="text.secondary">
+                  Set the GST % on each product. Each product&apos;s GST is split equally into CGST and SGST.
+                </Typography>
+                <Box sx={{ display: 'grid', gap: 1 }}>
+                  <SummaryLine label="Taxable amount" value={formatCurrency(totals.net)} />
+                  <SummaryLine label="CGST" value={formatCurrency(totals.cgst)} />
+                  <SummaryLine label="SGST" value={formatCurrency(totals.sgst)} />
+                  <SummaryLine label="Total GST" value={formatCurrency(totals.tax)} />
+                </Box>
               </Box>
             )}
             {totals.roundOff !== 0 && (

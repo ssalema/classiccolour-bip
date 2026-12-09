@@ -14,7 +14,7 @@ import { applyStockChanges, formatQty } from '../../services/inventory.js';
 import { audit, createdByFields } from '../../services/audit.js';
 import { cached, invalidateCache, TAGS } from '../../services/cache.js';
 
-const LIST_FIELDS = 'name stock stockLevel lowStockThreshold purchasePrice sellingPrice image isActive lastPurchaseAt createdAt updatedAt';
+const LIST_FIELDS = 'name stock stockLevel lowStockThreshold purchasePrice sellingPrice gstPercent image isActive lastPurchaseAt createdAt updatedAt';
 
 const nameTaken = () => ApiError.conflict('A product with this name already exists', [{ field: 'name', message: 'Name already in use' }]);
 
@@ -71,7 +71,7 @@ export function productOptions({ search, includeInactive }) {
     .collation({ locale: 'en', strength: 2 })
     .sort({ name: 1 })
     .limit(15)
-    .select('name stock stockLevel purchasePrice sellingPrice image.url isActive')
+    .select('name stock stockLevel purchasePrice sellingPrice gstPercent image.url isActive')
     .lean();
 }
 
@@ -127,7 +127,7 @@ export async function updateProduct(id, body, ctx) {
     throw nameTaken();
   }
 
-  const fields = ['name', 'lowStockThreshold', 'purchasePrice', 'sellingPrice', 'isActive'];
+  const fields = ['name', 'lowStockThreshold', 'purchasePrice', 'sellingPrice', 'gstPercent', 'isActive'];
   const set = {};
   const changes = [];
   for (const f of fields) {

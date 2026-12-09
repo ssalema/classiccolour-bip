@@ -12,7 +12,9 @@ const describeItem = (i) => {
   const qty = formatNumber(i.qty);
   const disc = (Number(i.discountPercent) ? ` less ${formatNumber(i.discountPercent)}%` : '')
     + (Number(i.discountAmount) ? ` less ${formatCurrency(i.discountAmount)}` : '');
-  return `${i.description}: ${qty} × ${formatCurrency(i.rate)}${disc} = ${formatCurrency(i.amount)}`;
+  // Purchase rows with product-wise GST also record their GST % and tax.
+  const gst = Number(i.gstPercent) ? ` + GST ${formatNumber(i.gstPercent)}% (${formatCurrency(i.taxAmount ?? 0)})` : '';
+  return `${i.description}: ${qty} × ${formatCurrency(i.rate)}${disc} = ${formatCurrency(i.amount)}${gst}`;
 };
 
 /**

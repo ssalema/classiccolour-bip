@@ -19,7 +19,7 @@ import { getSettingsDoc } from '../settings/setting.service.js';
 import { settlePurchase, writeSupplierPayments } from './purchaseSettlement.js';
 
 const MAX_NUMBER_ATTEMPTS = 3;
-const LIST_FIELDS = 'purchaseNo invoiceNo date company companyName total paidAmount balanceDue paymentStatus gst.enabled gst.percent gst.cgstPercent gst.sgstPercent items.productName createdByName createdAt updatedAt';
+const LIST_FIELDS = 'purchaseNo invoiceNo date company companyName total paidAmount balanceDue paymentStatus gst.enabled gst.itemWise gst.percent gst.cgstPercent gst.sgstPercent items.productName createdByName createdAt updatedAt';
 
 /** Normalised supplier invoice number used for the per-supplier uniqueness index. */
 const invoiceKeyOf = (invoiceNo) => invoiceNo?.toUpperCase().replace(/[^A-Z0-9]/g, '') || undefined;
@@ -34,7 +34,17 @@ const purchaseNumbering = async () => {
 
 // Items
 
-function buildItems(rows, products, keepIds = new Set()) {
+/**
+ * A row's GST on its taxable amount, split equally into CGST and SGST (each rounded to the paisa,
+ * so the two halves always match). Zero when the purchase has GST off.
+ */
+function rowGst(amount, gstPercent, enabled) {
+  const percent = enabled ? Number(gstPercent) || 0 : 0;
+  const cgst = roundMoney((amount * (percent / 2)) / 100);
+  return { gstPercent: percent, cgst, sgst: cgst, taxAmount: roundMoney(cgst * 2) };
+}
+
+function buildItems(rows, products, keepIds = new Set(), gstEnabled = false) {
   return rows.map((row) => {
     const product = products.get(String(row.product));
     const qty = roundQty(row.qty);
@@ -50,30 +60,34 @@ function buildItems(rows, products, keepIds = new Set()) {
       discountAmount,
       // Unit cost after the row discount, spread over the qty.
       netRate: qty > 0 ? roundMoney(amount / qty) : roundMoney(row.rate),
+      // Taxable value of the row; GST is charged on it at the row's own rate.
       amount,
+      ...rowGst(amount, row.gstPercent, gstEnabled),
     };
   });
 }
 
 /**
- * Subtotal (qty × rate), row discounts, GST (half CGST, half SGST) on the amount after discount, and the total.
+ * Subtotal (qty × rate), row discounts, GST and the total. GST is product-wise: each row is taxed at
+ * its own rate (see buildItems) and CGST / SGST here are the sums of the rows' halves.
+ * `percent` is the rate when every row shares one (for the "GST 18%" tag), else 0.
  * GST off stores zero rates, so a later toggle starts clean.
  */
 function purchaseTotals(items, gst = {}, roundOffMode = 'none') {
   const subtotal = sumMoney(items.map((i) => roundMoney(i.qty * i.rate)));
   const net = sumMoney(items.map((i) => i.amount));
   const enabled = Boolean(gst.enabled);
-  const percent = enabled ? gst.percent ?? 0 : 0;
-  // GST splits equally into CGST and SGST.
+  const cgst = enabled ? sumMoney(items.map((i) => i.cgst)) : 0;
+  const sgst = enabled ? sumMoney(items.map((i) => i.sgst)) : 0;
+  const rates = new Set(items.map((i) => i.gstPercent));
+  const percent = enabled && rates.size === 1 ? [...rates][0] : 0;
   const half = percent / 2;
-  const cgst = roundMoney((net * half) / 100);
-  const sgst = cgst;
   const exact = roundMoney(net + cgst + sgst);
   const roundOff = roundOffOf(exact, roundOffMode);
   return {
     subtotal,
     discount: roundMoney(subtotal - net),
-    gst: { enabled, percent, cgstPercent: half, sgstPercent: half, cgst, sgst },
+    gst: { enabled, itemWise: enabled, percent, cgstPercent: half, sgstPercent: half, cgst, sgst },
     roundOff,
     total: roundMoney(exact + roundOff),
   };
@@ -172,6 +186,25 @@ async function refreshPurchasePrices(productIds, { source, ref, ctx }, session) 
   if (history.length) await PriceHistory.insertMany(history, { session });
 }
 
+/**
+ * Saves the GST % used on a GST purchase as the product's own rate, for products that have none yet,
+ * so the next purchase fills it in. A rate already set (by hand or an earlier purchase) is kept.
+ */
+async function rememberGstRates(items, session) {
+  const rates = new Map();
+  for (const i of items) if (i.gstPercent > 0) rates.set(String(i.product), i.gstPercent);
+  if (!rates.size) return;
+  await Product.bulkWrite(
+    [...rates].map(([id, gstPercent]) => ({
+      updateOne: {
+        filter: { _id: new mongoose.Types.ObjectId(id), $or: [{ gstPercent: { $exists: false } }, { gstPercent: { $lte: 0 } }] },
+        update: { $set: { gstPercent } },
+      },
+    })),
+    { session },
+  );
+}
+
 // Reads
 
 function buildFilter({ search, from, to, company, product, status }) {
@@ -240,11 +273,14 @@ export async function getPurchase(id) {
   if (!purchase) throw ApiError.notFound('Purchase not found');
   const [payments, products] = await Promise.all([
     SupplierPayment.find({ purchase: id }).sort({ date: -1, _id: -1 }).lean(),
-    Product.find({ _id: { $in: purchase.items.map((i) => i.product) } }).select('stock').lean(),
+    Product.find({ _id: { $in: purchase.items.map((i) => i.product) } }).select('stock gstPercent').lean(),
   ]);
-  // Each row carries its product's stock today, so the editor can show it like a freshly picked product.
-  const stockOf = new Map(products.map((p) => [String(p._id), p.stock]));
-  const items = purchase.items.map((i) => ({ ...i, currentStock: stockOf.get(String(i.product)) ?? 0 }));
+  // Each row carries its product's stock and saved GST % today, so the editor can treat it like a freshly picked product.
+  const productOf = new Map(products.map((p) => [String(p._id), p]));
+  const items = purchase.items.map((i) => {
+    const p = productOf.get(String(i.product));
+    return { ...i, currentStock: p?.stock ?? 0, productGstPercent: p?.gstPercent ?? 0 };
+  });
   return { ...purchase, items, payments };
 }
 
@@ -292,7 +328,7 @@ async function savePurchase(body, ctx, context, session) {
 
   const resolved = await resolveTypedProducts(rows, ctx, session);
   const products = await loadProducts(resolved.map((r) => r.product), session, { activeOnly: true });
-  const items = buildItems(resolved, products);
+  const items = buildItems(resolved, products, new Set(), gst.enabled);
   const totals = purchaseTotals(items, gst, body.roundOff);
   if (totals.gst.enabled && !company.gstin) throw needsGstin();
   const { total } = totals;
@@ -328,6 +364,7 @@ async function savePurchase(body, ctx, context, session) {
   const ref = { kind: 'Purchase', id: purchase._id, no: purchaseNo };
   await applyStockChanges(stockIn(items, 1), { type: 'purchase', ref, ctx }, session);
   await refreshPurchasePrices(items.map((i) => i.product), { source: 'purchase', ref, ctx }, session);
+  await rememberGstRates(items, session);
 
   await writeSupplierPayments(
     [{ company: company._id, purchase: purchase._id, purchaseNo, invoiceNo, amount: paidAmount, mode: payment.mode, reference: payment.reference, date, note: 'Paid at purchase', batchId: newBatchId() }],
@@ -356,7 +393,12 @@ const needsGstin = () => ApiError.badRequest(NEEDS_GSTIN, [{ field: 'gstin', mes
 const EDIT_CONFLICT = 'This purchase was changed somewhere else after you opened it. Reload it and make your changes again.';
 
 // Same shape as a bill's item snapshot, so both histories render alike.
-const itemSnapshot = ({ productName, qty, rate, discountPercent, discountAmount, amount }) => ({ description: productName, qty, rate, discountPercent, discountAmount, amount });
+const itemSnapshot = ({ productName, qty, rate, discountPercent, discountAmount, amount, gstPercent, taxAmount }) => ({
+  description: productName, qty, rate, discountPercent, discountAmount, amount, ...(gstPercent > 0 ? { gstPercent, taxAmount } : {}),
+});
+
+/** Total GST rate of a purchase-level gst block (older purchases store only the halves). */
+const gstRateOf = (g) => Number(g?.percent ?? (Number(g?.cgstPercent) || 0) + (Number(g?.sgstPercent) || 0)) || 0;
 
 function diffPurchase(current, next) {
   const changes = [];
@@ -374,12 +416,18 @@ function diffPurchase(current, next) {
     add(`items.${item._id}.rate`, `${row} rate`, prev.rate, item.rate);
     add(`items.${item._id}.discountPercent`, `${row} discount %`, prev.discountPercent ?? 0, item.discountPercent);
     add(`items.${item._id}.discountAmount`, `${row} discount`, prev.discountAmount ?? 0, item.discountAmount ?? 0);
+    // Row rates only matter while GST is on both before and after (switching it is logged once below).
+    // Rows saved before product-wise GST were charged the purchase's one rate.
+    if (current.gst?.enabled && next.gst.enabled) add(`items.${item._id}.gstPercent`, `${row} GST %`, prev.gstPercent ?? gstRateOf(current.gst), item.gstPercent);
     return null;
   });
   current.items.forEach((prev, idx) => {
     if (old.has(String(prev._id))) changes.push({ field: `items.${prev._id}`, label: `Item ${idx + 1} removed`, from: itemSnapshot(prev), to: null });
   });
-  const gstLabel = (g) => (g?.enabled ? `${g.percent ?? g.cgstPercent + g.sgstPercent}%` : 'Off');
+  const gstLabel = (g) => {
+    if (!g?.enabled) return 'Off';
+    return gstRateOf(g) ? `${gstRateOf(g)}%` : 'Product-wise';
+  };
   add('gst', 'GST', gstLabel(current.gst), gstLabel(next.gst));
   add('roundOff', 'Round off', current.roundOff ?? 0, next.roundOff ?? 0);
   add('notes', 'Notes', current.notes, next.notes);
@@ -406,7 +454,7 @@ export async function updatePurchase(id, body, ctx) {
       for (const p of products.values()) {
         if (!p.isActive && !onPurchase.has(String(p._id))) throw ApiError.badRequest(`"${p.name}" is inactive. Activate it in Products first.`);
       }
-      const items = buildItems(rows, products, new Set(current.items.map((i) => String(i._id))));
+      const items = buildItems(rows, products, new Set(current.items.map((i) => String(i._id))), body.gst.enabled);
       const totals = purchaseTotals(items, body.gst, body.roundOff);
       if (totals.gst.enabled && !(await Company.findById(current.company).select('gstin').session(session).lean())?.gstin) throw needsGstin();
       const { total } = totals;
@@ -436,6 +484,7 @@ export async function updatePurchase(id, body, ctx) {
         ctx,
       }, session);
       await refreshPurchasePrices([...current.items, ...items].map((i) => i.product), { source: 'purchase_edit', ref, ctx }, session);
+      await rememberGstRates(items, session);
       await adjustCompany(current.company, { totalPurchased: roundMoney(total - current.total), outstanding: roundMoney(balanceDue - current.balanceDue) }, session, { lastPurchaseAt: body.date });
       await audit(ctx, {
         action: 'purchase.update',

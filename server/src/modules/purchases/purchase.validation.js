@@ -30,6 +30,8 @@ const item = z
     discountPercent: percent('Discount').default(0),
     // Rupees off the whole row (not per unit).
     discountAmount: money('Discount').default(0),
+    // This row's GST rate, charged as half CGST and half SGST. Ignored when the purchase has GST off.
+    gstPercent: percent('GST').default(0),
   })
   .refine((r) => r.product || r.productName, { path: ['product'], message: 'Choose or type a product' })
   .refine((r) => r.discountAmount <= r.qty * r.rate * (1 - r.discountPercent / 100) + 0.005, {
@@ -39,14 +41,16 @@ const item = z
 
 const items = z.array(item).min(1, 'Add at least one product').max(100, 'Too many rows');
 
-const gst = z
-  .object({
-    enabled: z.boolean().default(false),
-    // Total GST rate; charged as half CGST and half SGST.
-    percent: percent('GST').default(0),
-  })
-  .refine((g) => !g.enabled || g.percent > 0, { path: ['percent'], message: 'Enter the GST %' })
-  .default({ enabled: false, percent: 0 });
+// GST is charged per row (each row's gstPercent); here it is only switched on or off.
+const gst = z.object({ enabled: z.boolean().default(false) }).default({ enabled: false });
+
+/** A GST purchase needs a GST % on every row. */
+function rowsHaveGst(body, ctx) {
+  if (!body.gst?.enabled) return;
+  body.items.forEach((row, index) => {
+    if (!(row.gstPercent > 0)) ctx.addIssue({ code: 'custom', path: ['items', index, 'gstPercent'], message: 'Choose the GST %' });
+  });
+}
 
 const invoiceNo = optionalString(60);
 
@@ -69,7 +73,7 @@ export const createPurchaseSchema = z.object({
     })
     .default({ amount: 0, mode: 'cash', reference: '' }),
   requestId,
-});
+}).superRefine(rowsHaveGst);
 
 // Supplier and purchase number are fixed once saved.
 export const updatePurchaseSchema = z.object({
@@ -81,7 +85,7 @@ export const updatePurchaseSchema = z.object({
   notes: optionalString(300),
   updatedAt: versionField,
   requestId,
-});
+}).superRefine(rowsHaveGst);
 
 export const listPurchasesQuery = z
   .object({

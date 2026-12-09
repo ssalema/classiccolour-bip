@@ -15,6 +15,9 @@ const productSchema = new mongoose.Schema(
     // Latest purchase cost (set by purchases). Selling price is only ever changed by a person.
     purchasePrice: { type: Number, min: 0, default: 0 },
     sellingPrice: { type: Number, min: 0, default: 0 },
+    // GST % (total; half CGST, half SGST) filled into GST purchases. 0 = not set. Set by hand or by
+    // the first GST purchase of the product.
+    gstPercent: { type: Number, min: 0, max: 100, default: 0 },
     image: { type: assetSchema, default: () => ({}) },
     isActive: { type: Boolean, default: true },
     lastPurchaseAt: { type: Date, default: null },
