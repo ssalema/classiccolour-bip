@@ -27,9 +27,11 @@ import { LocalizedDatePicker } from '../../components/common/LocalizedDatePicker
 import { CONTACT_PATTERN, PhoneField } from '../../components/common/PhoneField';
 import { UnsavedChangesDialog } from '../../components/common/UnsavedChangesDialog';
 import { CustomerSuggestField } from '../../components/common/CustomerSuggestField';
-import { FormActionBar, preventEnterSubmit } from '../../components/common/FormActionBar';
+import { GstRateSelect } from '../../components/common/GstRateSelect';
+import { RoundOffBox, formatRoundOff, roundOffModeOf } from '../../components/common/RoundOffBox';
+import { FormActionBar, editorFormKeyDown, noNumberWheelRef } from '../../components/common/FormActionBar';
 import { CustomerFormDialog } from '../customers/CustomerFormDialog';
-import { BillItemsEditor, emptyItem } from './BillItemsEditor';
+import { BillItemsEditor, DEFAULT_ITEM_ROWS, emptyItem, isBlankItem } from './BillItemsEditor';
 import { computeTotals, paymentBreakdown } from './billMath';
 
 // ---------------------------------------------------------------- schema
@@ -60,6 +62,16 @@ const itemSchema = z
     else if (Number.isFinite(item.qty) && !Number.isInteger(item.qty)) ctx.addIssue({ code: 'custom', path: ['qty'], message: 'Whole numbers only' });
   });
 
+const MAX_ITEMS = 100;
+
+/** Pad the item rows up to the default count, so new rows are ready to type into. */
+const padItems = (items) => [...items, ...Array.from({ length: Math.max(0, DEFAULT_ITEM_ROWS - items.length) }, emptyItem)];
+
+/** Form row index of each item that is sent (blank rows are dropped), so server errors land on the right row. */
+const sentItemIndexes = (items = []) => items.flatMap((item, index) => (isBlankItem(item) ? [] : [index]));
+const remapItemField = (field, indexes) =>
+  field.replace(/^items\.(\d+)(?=\.|$)/, (match, n) => (indexes[Number(n)] === undefined ? match : `items.${indexes[Number(n)]}`));
+
 const buildSchema = (isEdit) =>
   z
     .object({
@@ -69,17 +81,34 @@ const buildSchema = (isEdit) =>
       siteAddress: z.string().trim().max(300),
       deliveryName: z.string().trim().max(80),
       deliveryPhone: z.string().trim().refine((v) => v === '' || CONTACT_PATTERN.test(v), 'Enter a valid 10-digit contact number'),
-      items: z.array(itemSchema).min(1, 'Add at least one item').max(100, 'A bill can have at most 100 items'),
+      // Untouched rows are skipped, not errors: the editor starts with a few empty rows.
+      items: z
+        .array(z.any())
+        .superRefine((items, ctx) => {
+          let filled = 0;
+          items.forEach((item, index) => {
+            if (isBlankItem(item)) return;
+            filled += 1;
+            const result = itemSchema.safeParse(item);
+            if (!result.success) {
+              result.error.issues.forEach((issue) => ctx.addIssue({ code: 'custom', path: [index, ...issue.path], message: issue.message }));
+            }
+          });
+          if (!filled) ctx.addIssue({ code: 'custom', message: 'Add at least one item' });
+          else if (filled > MAX_ITEMS) ctx.addIssue({ code: 'custom', message: `A bill can have at most ${MAX_ITEMS} items` });
+        })
+        .transform((items) => items.filter((item) => !isBlankItem(item)).map((item) => itemSchema.parse(item))),
       extraDiscount: numberText('Extra discount'),
       gstEnabled: z.boolean(),
       gstPercent: numberText('GST %', { max: 100 }),
+      roundOff: z.enum(['none', 'down', 'up']),
       notes: z.string().trim().max(300),
       payAmount: numberText('Amount received'),
       payMode: z.string(),
       useAdvance: z.boolean(),
     })
     .superRefine((v, ctx) => {
-      if (v.gstEnabled && !(v.gstPercent > 0)) ctx.addIssue({ code: 'custom', path: ['gstPercent'], message: 'Enter the GST %' });
+      if (v.gstEnabled && !(v.gstPercent > 0)) ctx.addIssue({ code: 'custom', path: ['gstPercent'], message: 'Choose the GST %' });
       if (v.payAmount > 0 && !PAYMENT_MODES.includes(v.payMode)) {
         ctx.addIssue({ code: 'custom', path: ['payMode'], message: 'Choose a payment method' });
       }
@@ -92,10 +121,11 @@ const blankForm = (phone = '') => ({
   siteAddress: '',
   deliveryName: '',
   deliveryPhone: '',
-  items: [emptyItem()],
+  items: padItems([]),
   extraDiscount: '',
   gstEnabled: false,
   gstPercent: '',
+  roundOff: 'none',
   notes: '',
   payAmount: '',
   payMode: 'cash',
@@ -112,7 +142,7 @@ function formFromBill(bill) {
     siteAddress: bill.siteAddress ?? '',
     deliveryName: bill.deliveryPerson?.name ?? '',
     deliveryPhone: bill.deliveryPerson?.phone ?? '',
-    items: (bill.items ?? []).map((i) => {
+    items: padItems((bill.items ?? []).map((i) => {
       const pid = productId(i.product);
       return {
         _id: i._id,
@@ -127,10 +157,11 @@ function formFromBill(bill) {
         origProduct: pid,
         origQty: Number(i.qty) || 0,
       };
-    }),
+    })),
     extraDiscount: bill.extraDiscount || '',
     gstEnabled: Boolean(bill.gst?.enabled),
     gstPercent: bill.gst?.enabled ? bill.gst.percent : '',
+    roundOff: roundOffModeOf(bill.roundOff),
     notes: bill.notes ?? '',
     payAmount: '',
     payMode: 'cash',
@@ -233,17 +264,17 @@ function DeliveryPersonFields({ control, register, setValue, errors }) {
 
 /** Live total for the save bar. */
 function SaveBarTotal({ control }) {
-  const [items, extraDiscount, gstEnabled, gstPercent] = useWatch({ control, name: ['items', 'extraDiscount', 'gstEnabled', 'gstPercent'] });
-  const { total } = computeTotals(items, extraDiscount, { gstEnabled, gstPercent });
+  const [items, extraDiscount, gstEnabled, gstPercent, roundOff] = useWatch({ control, name: ['items', 'extraDiscount', 'gstEnabled', 'gstPercent', 'roundOff'] });
+  const { total } = computeTotals(items, extraDiscount, { gstEnabled, gstPercent, roundOff });
   return <>Total <Box component="strong" sx={{ color: 'text.primary', fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(total)}</Box></>;
 }
 
 function TotalsPanel({ control, register, errors, isEdit, bill, customer, gstin, gstinMissing, onGstOn, onAddGstin }) {
-  const [items, extraDiscount, gstEnabled, gstPercent, payAmount, useAdvance] = useWatch({
+  const [items, extraDiscount, gstEnabled, gstPercent, roundOff, payAmount, useAdvance] = useWatch({
     control,
-    name: ['items', 'extraDiscount', 'gstEnabled', 'gstPercent', 'payAmount', 'useAdvance'],
+    name: ['items', 'extraDiscount', 'gstEnabled', 'gstPercent', 'roundOff', 'payAmount', 'useAdvance'],
   });
-  const totals = computeTotals(items, extraDiscount, { gstEnabled, gstPercent });
+  const totals = computeTotals(items, extraDiscount, { gstEnabled, gstPercent, roundOff });
   const advanceBalance = customer?.advanceBalance ?? 0;
   // Editing: money already on the bill stays; anything over the new total moves to the customer's advance.
   const settled = isEdit ? (bill?.paidAmount ?? 0) + (bill?.advanceApplied ?? 0) : 0;
@@ -304,21 +335,15 @@ function TotalsPanel({ control, register, errors, isEdit, bill, customer, gstin,
           ) : gstin ? (
             <Row label="Customer GSTIN" value={gstin} />
           ) : null}
-          <TextField
-            label="GST %"
-            size="small"
-            type="number"
-            {...register('gstPercent')}
-            error={Boolean(errors.gstPercent)}
-            helperText={errors.gstPercent?.message ?? 'Split equally into CGST and SGST'}
-            slotProps={{ input: { endAdornment: <InputAdornment position="end">%</InputAdornment> }, htmlInput: { step: 0.01, min: 0, max: 100, inputMode: 'decimal' } }}
-          />
+          <GstRateSelect control={control} size="small" />
           <Row label={`CGST (${totals.gstHalf}%)`} value={formatCurrency(totals.cgst)} />
           <Row label={`SGST (${totals.gstHalf}%)`} value={formatCurrency(totals.sgst)} />
         </>
       )}
+      {totals.roundOff !== 0 && <Row label="Round off" value={formatRoundOff(totals.roundOff)} />}
       <Divider />
       <Row label="Total" value={formatCurrency(totals.total)} strong sx={{ '& p': { fontSize: '1.05rem' } }} />
+      {totals.rounding.hasPaise && <RoundOffBox control={control} rounding={totals.rounding} />}
 
       {isEdit && (
         <>
@@ -533,6 +558,7 @@ export default function BillEditorPage() {
           items: toItemBody(values.items, true),
           extraDiscount: values.extraDiscount,
           gst: gstBody(values),
+          roundOff: values.roundOff,
           notes: values.notes,
           ...editPayment(values),
           updatedAt: bill.updatedAt,
@@ -548,6 +574,7 @@ export default function BillEditorPage() {
         items: toItemBody(values.items, false),
         extraDiscount: Math.min(values.extraDiscount, totals.net),
         gst: gstBody(values),
+        roundOff: values.roundOff,
         notes: values.notes,
         payment: {
           amount: values.payAmount,
@@ -575,10 +602,12 @@ export default function BillEditorPage() {
       openGstinForm(true);
       return;
     }
+    const itemIndexes = sentItemIndexes(getValues('items'));
     await mutation.mutateAsync(values).catch((error) => {
       if (error?.response?.status === 409) setConflict(true);
       if (needsGstinError(error)) openGstinForm(true);
-      applyServerErrors(error, mappedSetError(setError));
+      const setMapped = mappedSetError(setError);
+      applyServerErrors(error, (field, err) => setMapped(remapItemField(field, itemIndexes), err));
     });
   });
 
@@ -607,7 +636,7 @@ export default function BillEditorPage() {
 
   return (
     <>
-    <Box component="form" noValidate onSubmit={submit} onKeyDown={preventEnterSubmit}>
+    <Box component="form" noValidate onSubmit={submit} onKeyDown={editorFormKeyDown} ref={noNumberWheelRef}>
       <PageHeader
         title={isEdit ? `Edit ${bill.billNo}` : 'New bill'}
         subtitle={isEdit ? 'Number, date and contact number are fixed. Stock and the customer account update when you save.' : 'Pick products or type any description. Stock updates when you save.'}

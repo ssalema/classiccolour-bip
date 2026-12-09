@@ -36,7 +36,9 @@ function normalizeBill(bill) {
   const net = roundMoney(items.reduce((t, i) => t + i.amount, 0));
   const extraDiscount = Number(bill.extraDiscount) || 0;
   const gst = bill.gst?.enabled ? bill.gst : null;
-  const total = bill.total ?? roundMoney(Math.max(0, net - extraDiscount) + (gst ? gst.cgst + gst.sgst : 0));
+  // Paise added (+) or dropped (−) to make the total whole rupees.
+  const roundOff = Number(bill.roundOff) || 0;
+  const total = bill.total ?? roundMoney(Math.max(0, net - extraDiscount) + (gst ? gst.cgst + gst.sgst : 0) + roundOff);
   return {
     billNo: bill.billNo ?? '',
     date: bill.date,
@@ -53,6 +55,7 @@ function normalizeBill(bill) {
     subtotal,
     discount: roundMoney(subtotal - net + extraDiscount),
     gst,
+    roundOff,
     total,
     paidAmount: Number(bill.paidAmount) || 0,
     advanceApplied: Number(bill.advanceApplied) || 0,
@@ -233,6 +236,12 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                           <span>₹ {formatAmount(data.gst.sgst)}</span>
                         </div>
                       </>
+                    )}
+                    {data.roundOff !== 0 && (
+                      <div className="bl-total-row">
+                        <span>Round off</span>
+                        <span>{data.roundOff > 0 ? '+' : '−'} ₹ {formatAmount(Math.abs(data.roundOff))}</span>
+                      </div>
                     )}
                     <div className="bl-total-row bl-grand">
                       <span>Total</span>

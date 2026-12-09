@@ -11,6 +11,7 @@ import { PageHeader } from '../../components/common/PageHeader';
 import { MoreActionsMenu } from '../../components/common/MoreActionsMenu';
 import { PageError } from '../../components/common/PageError';
 import { SectionHeader } from '../../components/common/SectionHeader';
+import { formatRoundOff } from '../../components/common/RoundOffBox';
 import { PaymentDialog } from '../../components/common/PaymentDialog';
 import { PaymentStatusChip } from '../../components/common/StatusChip';
 import { GstChip } from '../../components/common/DocNumberCell';
@@ -22,7 +23,7 @@ import { usePermission } from '../../hooks/usePermission';
 import { P } from '../../config/permissions';
 import { PAYMENT_MODE_LABELS, ROUTES } from '../../config/constants';
 import { cardPadding } from '../../theme/theme';
-import { EMPTY_VALUE, formatCurrency, formatDate, formatDateTime, formatNumber } from '../../utils/format';
+import { EMPTY_VALUE, formatCurrency, formatDate, formatDateTime, formatNumber, roundMoney } from '../../utils/format';
 import { Field, ReasonDialog } from '../../components/common/DetailParts';
 import { ModificationHistory } from '../bills/BillHistory';
 import { Money } from '../../components/common/DataTable';
@@ -47,7 +48,9 @@ function TotalLine({ label, children, strong }) {
 
 function ItemsCard({ purchase }) {
   const gst = purchase.gst?.enabled ? purchase.gst : null;
-  const hasDiscount = purchase.items.some((i) => i.discountPercent > 0);
+  // Rupees taken off each row: works for older % rows and newer rupee rows alike.
+  const rowDiscount = (i) => Math.max(0, roundMoney(roundMoney(i.qty * i.rate) - i.amount));
+  const hasDiscount = purchase.items.some((i) => rowDiscount(i) > 0);
   // Older purchases have no subtotal: their total is the plain sum of rows.
   const subtotal = purchase.subtotal ?? purchase.total;
   return (
@@ -63,7 +66,7 @@ function ItemsCard({ purchase }) {
               <TableCell sx={{ minWidth: 160 }}>Product</TableCell>
               <TableCell align="right">Qty</TableCell>
               <TableCell align="right">Rate</TableCell>
-              {hasDiscount && <TableCell align="right">Disc %</TableCell>}
+              {hasDiscount && <TableCell align="right">Discount</TableCell>}
               <TableCell align="right">Amount</TableCell>
             </TableRow>
           </TableHead>
@@ -74,7 +77,7 @@ function ItemsCard({ purchase }) {
                 <TableCell sx={{ fontWeight: 600 }}>{i.productName}</TableCell>
                 <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{formatNumber(i.qty)}</TableCell>
                 <TableCell align="right"><Money value={i.rate} /></TableCell>
-                {hasDiscount && <TableCell align="right" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{i.discountPercent ? `${i.discountPercent}%` : '—'}</TableCell>}
+                {hasDiscount && <TableCell align="right" sx={{ color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>{rowDiscount(i) > 0 ? formatCurrency(rowDiscount(i)) : '—'}</TableCell>}
                 <TableCell align="right"><Money value={i.amount} strong /></TableCell>
               </TableRow>
             ))}
@@ -83,12 +86,17 @@ function ItemsCard({ purchase }) {
       </TableContainer>
       <Box sx={{ p: cardPadding, display: 'flex', justifyContent: 'flex-end' }}>
         <Box sx={{ width: { xs: '100%', sm: 320 } }}>
-          {(purchase.discount > 0 || gst) && (
+          {(purchase.discount > 0 || gst || purchase.roundOff) && (
             <>
               <TotalLine label="Subtotal"><Money value={subtotal} /></TotalLine>
               {purchase.discount > 0 && <TotalLine label="Discount"><Typography variant="body2" sx={{ color: 'success.main', fontVariantNumeric: 'tabular-nums' }}>− {formatCurrency(purchase.discount)}</Typography></TotalLine>}
               {gst && <TotalLine label={`CGST (${gst.cgstPercent}%)`}><Money value={gst.cgst} /></TotalLine>}
               {gst && <TotalLine label={`SGST (${gst.sgstPercent}%)`}><Money value={gst.sgst} /></TotalLine>}
+              {purchase.roundOff ? (
+                <TotalLine label="Round off">
+                  <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatRoundOff(purchase.roundOff)}</Typography>
+                </TotalLine>
+              ) : null}
               <Divider sx={{ my: 0.75 }} />
             </>
           )}

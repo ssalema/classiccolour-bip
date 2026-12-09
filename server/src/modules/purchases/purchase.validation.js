@@ -26,9 +26,16 @@ const item = z
     productName: optionalString(150),
     qty: quantity('Qty'),
     rate: money('Rate'),
+    // Kept so older purchases still save; the editor now sends a rupee discount instead.
     discountPercent: percent('Discount').default(0),
+    // Rupees off the whole row (not per unit).
+    discountAmount: money('Discount').default(0),
   })
-  .refine((r) => r.product || r.productName, { path: ['product'], message: 'Choose or type a product' });
+  .refine((r) => r.product || r.productName, { path: ['product'], message: 'Choose or type a product' })
+  .refine((r) => r.discountAmount <= r.qty * r.rate * (1 - r.discountPercent / 100) + 0.005, {
+    path: ['discountAmount'],
+    message: 'Discount cannot be more than the row amount',
+  });
 
 const items = z.array(item).min(1, 'Add at least one product').max(100, 'Too many rows');
 
@@ -43,12 +50,16 @@ const gst = z
 
 const invoiceNo = optionalString(60);
 
+// Round the total to whole rupees: down drops the paise, up goes to the next rupee.
+const roundOff = z.enum(['none', 'down', 'up']).default('none');
+
 export const createPurchaseSchema = z.object({
   company: objectId,
   invoiceNo,
   date: pastDate('Purchase date'),
   items,
   gst,
+  roundOff,
   notes: optionalString(300),
   payment: z
     .object({
@@ -66,6 +77,7 @@ export const updatePurchaseSchema = z.object({
   date: pastDate('Purchase date'),
   items,
   gst,
+  roundOff,
   notes: optionalString(300),
   updatedAt: versionField,
   requestId,

@@ -50,8 +50,9 @@ export function CompanyFormDialog({ open, company, onClose, onSaved, gstinRequir
   });
 
   const submit = handleSubmit((values) => mutation.mutateAsync(values).catch((error) => applyServerErrors(error, setError)));
-  const text = (name, label, props = {}) => (
-    <TextField label={label} {...register(name)} error={Boolean(errors[name])} helperText={errors[name]?.message ?? props.helperText} {...props} />
+  // The validation error wins over the static hint, so the spread must not carry helperText.
+  const text = (name, label, { helperText, ...props } = {}) => (
+    <TextField label={label} {...register(name)} {...props} error={Boolean(errors[name])} helperText={errors[name]?.message ?? helperText} />
   );
 
   return (

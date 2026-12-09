@@ -6,10 +6,21 @@ const num = (v) => Number(v) || 0;
 export const lineAmount = (qty, rate, discountPercent) => roundMoney(num(qty) * num(rate) * (1 - num(discountPercent) / 100));
 
 /**
+ * Round `exact` to whole rupees, same rule as the server: 'down' drops the paise, 'up' goes to the
+ * next rupee, anything else keeps it exact. `down`/`up` are what each choice would give.
+ */
+export function applyRoundOff(exact, mode = 'none') {
+  const down = Math.floor(exact + 1e-9);
+  const up = Math.ceil(exact - 1e-9);
+  const roundOff = mode === 'down' ? roundMoney(down - exact) : mode === 'up' ? roundMoney(up - exact) : 0;
+  return { exact, down, up, hasPaise: down !== up, roundOff, total: roundMoney(exact + roundOff) };
+}
+
+/**
  * Subtotal (before discounts), row discounts, extra discount, GST and the bill total.
  * GST (half CGST, half SGST) is charged on the amount after all discounts, same as the server.
  */
-export function computeTotals(items = [], extraDiscount = 0, { gstEnabled = false, gstPercent = 0 } = {}) {
+export function computeTotals(items = [], extraDiscount = 0, { gstEnabled = false, gstPercent = 0, roundOff = 'none' } = {}) {
   let subtotal = 0;
   let net = 0;
   for (const item of items) {
@@ -22,7 +33,10 @@ export function computeTotals(items = [], extraDiscount = 0, { gstEnabled = fals
   const taxable = roundMoney(Math.max(0, net - extra));
   const gstHalf = gstEnabled ? num(gstPercent) / 2 : 0;
   const cgst = roundMoney((taxable * gstHalf) / 100);
+  const rounding = applyRoundOff(roundMoney(taxable + 2 * cgst), roundOff);
   return {
+    rounding,
+    roundOff: rounding.roundOff,
     subtotal,
     itemDiscount: roundMoney(subtotal - net),
     net,
@@ -30,7 +44,7 @@ export function computeTotals(items = [], extraDiscount = 0, { gstEnabled = fals
     gstHalf,
     cgst,
     sgst: cgst,
-    total: roundMoney(taxable + 2 * cgst),
+    total: rounding.total,
   };
 }
 

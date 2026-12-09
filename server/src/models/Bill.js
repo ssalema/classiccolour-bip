@@ -72,7 +72,9 @@ const billSchema = new mongoose.Schema(
     itemDiscount: { type: Number, default: 0, min: 0 },
     extraDiscount: { type: Number, default: 0, min: 0 },
     gst: { type: gstSchema, default: () => ({}) },
-    // subtotal − discounts + CGST + SGST.
+    // Paise added (+) or taken off (−) so the total is whole rupees; 0 when not rounded.
+    roundOff: { type: Number, min: -0.99, max: 0.99, default: 0 },
+    // subtotal − discounts + CGST + SGST + roundOff.
     total: { type: Number, required: true, min: 0 },
 
     // Settlement: cash applied to this bill + customer advance applied; the rest is still owed.

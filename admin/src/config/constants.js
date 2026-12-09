@@ -10,6 +10,9 @@ export const PERIODS = Object.freeze({
   CUSTOM: 'custom',
 });
 
+/** GST rates offered on bills and purchases (total rate; split equally into CGST and SGST). */
+export const GST_RATES = [0.25, 3, 5, 12, 18, 28, 40];
+
 export const PAYMENT_MODES = ['cash', 'upi', 'card', 'bank'];
 export const PAYMENT_MODE_LABELS = Object.freeze({
   cash: 'Cash',

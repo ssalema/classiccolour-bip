@@ -19,6 +19,7 @@ import { PageHeader } from '../../components/common/PageHeader';
 import { DetailPageSkeleton } from '../../components/common/Skeletons';
 import { PageError } from '../../components/common/PageError';
 import { SectionHeader } from '../../components/common/SectionHeader';
+import { formatRoundOff } from '../../components/common/RoundOffBox';
 import { PaymentDialog } from '../../components/common/PaymentDialog';
 import { PaymentStatusChip } from '../../components/common/StatusChip';
 import { GstChip } from '../../components/common/DocNumberCell';
@@ -89,6 +90,7 @@ function ItemsCard({ bill }) {
         {bill.extraDiscount > 0 && <Row label="Extra discount" value={`− ${formatCurrency(bill.extraDiscount)}`} />}
         {bill.gst?.enabled && <Row label={`CGST (${formatNumber(bill.gst.cgstPercent)}%)`} value={formatCurrency(bill.gst.cgst)} />}
         {bill.gst?.enabled && <Row label={`SGST (${formatNumber(bill.gst.sgstPercent)}%)`} value={formatCurrency(bill.gst.sgst)} />}
+        {bill.roundOff ? <Row label="Round off" value={formatRoundOff(bill.roundOff)} /> : null}
         <Divider sx={{ my: 0.5 }} />
         <Row label="Total" value={formatCurrency(bill.total)} strong />
       </Box>

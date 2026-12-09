@@ -65,6 +65,9 @@ const gstSchema = z
   })
   .refine((g) => !g.enabled || g.percent > 0, { path: ['percent'], message: 'Enter the GST %' });
 
+// Round the total to whole rupees: down drops the paise, up goes to the next rupee.
+const roundOffSchema = z.enum(['none', 'down', 'up']);
+
 export const createBillSchema = z.object({
   date: pastDate('Bill date'),
   customer: customerSchema,
@@ -73,6 +76,7 @@ export const createBillSchema = z.object({
   items: itemsSchema,
   extraDiscount: money('Extra discount').default(0),
   gst: gstSchema.default({ enabled: false, percent: 0 }),
+  roundOff: roundOffSchema.default('none'),
   notes: optionalString(300),
   payment: paymentSchema,
   requestId,
@@ -89,6 +93,8 @@ export const updateBillSchema = z.object({
   extraDiscount: money('Extra discount').default(0),
   // Left out: the bill keeps the GST it was saved with.
   gst: gstSchema.optional(),
+  // Left out: the bill keeps rounding the way it was saved.
+  roundOff: roundOffSchema.optional(),
   notes: optionalString(300),
   // Money received while editing; settled after the edit like "Record payment". Optional.
   payment: z

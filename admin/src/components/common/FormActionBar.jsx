@@ -9,6 +9,81 @@ export function preventEnterSubmit(e) {
   if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.currentTarget.contains(e.target)) e.preventDefault();
 }
 
+/** Stops Up/Down from stepping a number field's value: amounts were changed by accident while moving around. */
+export function preventNumberStep(e) {
+  if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.target instanceof HTMLInputElement && e.target.type === 'number' && e.currentTarget.contains(e.target)) {
+    e.preventDefault();
+  }
+}
+
+/** `onKeyDown` for the bill and purchase forms: no Enter submit, no arrow-key stepping of numbers. */
+export function editorFormKeyDown(e) {
+  preventEnterSubmit(e);
+  preventNumberStep(e);
+}
+
+const isScrollable = (el) => {
+  const { overflowY } = getComputedStyle(el);
+  return (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') && el.scrollHeight > el.clientHeight;
+};
+const scrollParent = (el) => {
+  for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
+    if (isScrollable(node)) return node;
+  }
+  return document.scrollingElement ?? document.documentElement;
+};
+
+// The wheel over a focused number field changes its value: stop that and scroll the page as the wheel meant.
+function stopNumberWheel(e) {
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement) || el.type !== 'number' || el !== document.activeElement) return;
+  e.preventDefault();
+  const scroller = scrollParent(el);
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? scroller.clientHeight : 1;
+  scroller.scrollBy({ top: e.deltaY * unit, left: e.deltaX * unit });
+}
+
+/**
+ * `ref` for the bill and purchase forms: the mouse wheel never changes a number field.
+ * A native listener, because React's wheel listener is passive and cannot cancel the change.
+ */
+export function noNumberWheelRef(node) {
+  if (!node) return undefined;
+  node.addEventListener('wheel', stopNumberWheel, { passive: false });
+  return () => node.removeEventListener('wheel', stopNumberWheel);
+}
+
+/**
+ * `onKeyDown` for an editable item row (bill and purchase). The row carries `data-item-row={index}` and sits
+ * beside the other rows in one parent.
+ * - Enter: onEnter(index) (next row, or a new one from the last row).
+ * - Up / Down: the same box in the row above / below.
+ * Keys the product list already used (choosing an option, moving through the open list) are left alone.
+ */
+export function itemRowKeyDown(e, index, onEnter) {
+  if (e.defaultPrevented || e.nativeEvent?.isComposing || !(e.target instanceof HTMLInputElement)) return;
+
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    onEnter(index);
+    return;
+  }
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+
+  e.preventDefault();
+  const row = e.currentTarget;
+  const column = [...row.querySelectorAll('input')].indexOf(e.target);
+  const target = row.parentElement?.querySelector(`[data-item-row="${index + (e.key === 'ArrowDown' ? 1 : -1)}"]`);
+  const input = column >= 0 ? target?.querySelectorAll('input')[column] : null;
+  if (!input) return;
+  input.focus();
+  try {
+    input.select();
+  } catch {
+    // Some input types cannot be selected; focus is enough.
+  }
+}
+
 /**
  * Sticky save bar at the bottom of full-page forms. Must sit inside the <form>.
  * Cancel is a link when `cancelTo` is given, otherwise a button calling `onCancel`.

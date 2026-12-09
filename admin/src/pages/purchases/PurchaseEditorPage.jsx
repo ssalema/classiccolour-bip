@@ -15,8 +15,10 @@ import { PageError } from '../../components/common/PageError';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { LocalizedDatePicker } from '../../components/common/LocalizedDatePicker';
 import { ProductPicker } from '../../components/common/ProductPicker';
+import { GstRateSelect } from '../../components/common/GstRateSelect';
+import { RoundOffBox, formatRoundOff, roundOffModeOf } from '../../components/common/RoundOffBox';
 import { UnsavedChangesDialog } from '../../components/common/UnsavedChangesDialog';
-import { FormActionBar, preventEnterSubmit } from '../../components/common/FormActionBar';
+import { FormActionBar, editorFormKeyDown, itemRowKeyDown, noNumberWheelRef } from '../../components/common/FormActionBar';
 import { EditorPageSkeleton } from '../../components/common/Skeletons';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { useDebounce } from '../../hooks/useDebounce';
@@ -27,21 +29,36 @@ import { formatCurrency, formatNumber, roundMoney } from '../../utils/format';
 import { applyServerErrors } from '../../utils/errors';
 import { newRequestId } from '../../utils/requestId';
 import { CompanyFormDialog } from '../companies/CompanyFormDialog';
-import { lineAmount } from '../bills/billMath';
+import { applyRoundOff } from '../bills/billMath';
 
 const MAX_QTY = 100000;
 // `product` is a saved product; `productName` is the typed text (a new product when nothing is picked).
-const emptyRow = () => ({ _id: undefined, product: null, productName: '', qty: '', rate: '', discountPercent: '' });
+// `discountAmount` is rupees off the whole row, not per unit.
+const emptyRow = () => ({ _id: undefined, product: null, productName: '', qty: '', rate: '', discountAmount: '' });
+/** Rows a new purchase starts with. Rows left empty are skipped on save. */
+const DEFAULT_ROWS = 5;
+/** A row nobody has typed into (or picked a product for). */
+const isBlankRow = (row) => !row?.product && ['productName', 'qty', 'rate', 'discountAmount'].every((k) => String(row?.[k] ?? '').trim() === '');
+const padRows = (rows) => [...rows, ...Array.from({ length: Math.max(0, DEFAULT_ROWS - rows.length) }, emptyRow)];
+/** Form row index of each row that is sent (blank rows are dropped), so server errors land on the right row. */
+const sentRowIndexes = (rows = []) => rows.flatMap((row, index) => (isBlankRow(row) ? [] : [index]));
+const remapItemField = (field, indexes) =>
+  field.replace(/^items\.(\d+)(?=\.|$)/, (match, n) => (indexes[Number(n)] === undefined ? match : `items.${indexes[Number(n)]}`));
 const ITEM_GRID = 'minmax(0, 3fr) minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.3fr) 40px';
 const num = (v) => Number(v) || 0;
+/** qty × rate less the row's rupee discount, to the paisa (same rule as the server). */
+/** A saved row's discount in rupees: older purchases stored a %, which is turned into the rupees it took off. */
+const legacyDiscount = (i) => roundMoney(num(i.discountAmount) + roundMoney(num(i.qty) * num(i.rate)) - roundMoney(num(i.qty) * num(i.rate) * (1 - num(i.discountPercent) / 100)));
+const rowAmount = (qty, rate, discountAmount) => roundMoney(Math.max(0, roundMoney(num(qty) * num(rate)) - roundMoney(num(discountAmount))));
 
 /** Same rule as the server: row discounts first, then GST (half CGST, half SGST) on the amount after discount. */
-function purchaseTotals(items = [], { gstEnabled, gstPercent } = {}) {
+function purchaseTotals(items = [], { gstEnabled, gstPercent, roundOff = 'none' } = {}) {
   const subtotal = roundMoney(items.reduce((t, i) => t + roundMoney(num(i.qty) * num(i.rate)), 0));
-  const net = roundMoney(items.reduce((t, i) => t + lineAmount(i.qty, i.rate, i.discountPercent), 0));
+  const net = roundMoney(items.reduce((t, i) => t + rowAmount(i.qty, i.rate, i.discountAmount), 0));
   const half = gstEnabled ? num(gstPercent) / 2 : 0;
   const cgst = roundMoney((net * half) / 100);
-  return { subtotal, discount: roundMoney(subtotal - net), net, half, cgst, sgst: cgst, total: roundMoney(net + 2 * cgst) };
+  const rounding = applyRoundOff(roundMoney(net + 2 * cgst), roundOff);
+  return { subtotal, discount: roundMoney(subtotal - net), net, half, cgst, sgst: cgst, rounding, roundOff: rounding.roundOff, total: rounding.total };
 }
 
 // `gstin` is not a purchase field: the server sends it when a GST purchase's company has no GSTIN, and the company form opens instead.
@@ -57,10 +74,11 @@ const itemSchema = z
     productName: z.string().trim().max(150, 'Name is too long'),
     qty: z.coerce.number({ error: 'Enter qty' }).int('Whole numbers only').gt(0, 'Qty must be more than 0').max(MAX_QTY, 'Too large'),
     rate: z.coerce.number({ error: 'Enter rate' }).min(0, 'Rate cannot be negative'),
-    discountPercent: percentField('discount'),
+    discountAmount: z.coerce.number({ error: 'Enter discount' }).min(0, 'Cannot be negative'),
   })
   .superRefine((row, ctx) => {
     if (!row.product && !row.productName) ctx.addIssue({ code: 'custom', path: ['product'], message: 'Choose or type a product' });
+    if (row.discountAmount > roundMoney(row.qty * row.rate)) ctx.addIssue({ code: 'custom', path: ['discountAmount'], message: 'More than the row amount' });
   });
 
 const schema = z
@@ -68,17 +86,33 @@ const schema = z
     company: z.object({ _id: z.string(), name: z.string() }, { error: 'Choose a company' }).nullable(),
     invoiceNo: z.string().trim().max(60, 'Too long'),
     date: z.any().refine((d) => d && d.isValid?.(), 'Enter a valid date').refine((d) => !d?.isAfter?.(now(), 'day'), 'Date cannot be in the future'),
-    items: z.array(itemSchema).min(1, 'Add at least one product'),
+    // Untouched rows are skipped, not errors: the editor starts with a few empty rows.
+    items: z
+      .array(z.any())
+      .superRefine((rows, ctx) => {
+        let filled = 0;
+        rows.forEach((row, index) => {
+          if (isBlankRow(row)) return;
+          filled += 1;
+          const result = itemSchema.safeParse(row);
+          if (!result.success) {
+            result.error.issues.forEach((issue) => ctx.addIssue({ code: 'custom', path: [index, ...issue.path], message: issue.message }));
+          }
+        });
+        if (!filled) ctx.addIssue({ code: 'custom', message: 'Add at least one product' });
+      })
+      .transform((rows) => rows.filter((row) => !isBlankRow(row)).map((row) => itemSchema.parse(row))),
     notes: z.string().trim().max(300, 'Too long'),
     gstEnabled: z.boolean(),
     gstPercent: percentField('GST %'),
+    roundOff: z.enum(['none', 'down', 'up']),
     paidAmount: z.coerce.number().min(0, 'Cannot be negative'),
     mode: z.enum(PAYMENT_MODES),
     reference: z.string().trim().max(80, 'Too long'),
   })
   .superRefine((v, ctx) => {
     if (!v.company) ctx.addIssue({ code: 'custom', path: ['company'], message: 'Choose a company' });
-    if (v.gstEnabled && v.gstPercent <= 0) ctx.addIssue({ code: 'custom', path: ['gstPercent'], message: 'Enter the GST %' });
+    if (v.gstEnabled && v.gstPercent <= 0) ctx.addIssue({ code: 'custom', path: ['gstPercent'], message: 'Choose the GST %' });
     const { total } = purchaseTotals(v.items, v);
     if (v.paidAmount > total + 0.004) ctx.addIssue({ code: 'custom', path: ['paidAmount'], message: `Cannot be more than ${formatCurrency(total)}` });
   });
@@ -131,17 +165,19 @@ function CompanyField({ value, onChange, error, disabled, onAddNew }) {
   );
 }
 
-function ItemRow({ index, control, register, errors, remove, canRemove, setValue }) {
+function ItemRow({ index, control, register, errors, remove, canRemove, setValue, onEnter }) {
   const product = useWatch({ control, name: `items.${index}.product` });
   const productName = useWatch({ control, name: `items.${index}.productName` });
   const qty = useWatch({ control, name: `items.${index}.qty` });
   const rate = useWatch({ control, name: `items.${index}.rate` });
-  const discountPercent = useWatch({ control, name: `items.${index}.discountPercent` });
+  const discountAmount = useWatch({ control, name: `items.${index}.discountAmount` });
   const rowErrors = errors?.items?.[index];
-  const amount = lineAmount(qty, rate, discountPercent);
+  const amount = rowAmount(qty, rate, discountAmount);
 
   return (
     <Box
+      data-item-row={index}
+      onKeyDown={(e) => itemRowKeyDown(e, index, onEnter)}
       sx={{
         display: 'grid',
         gap: 1.5,
@@ -201,12 +237,15 @@ function ItemRow({ index, control, register, errors, remove, canRemove, setValue
         slotProps={{ input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> }, htmlInput: { step: 0.01, min: 0, inputMode: 'decimal' } }}
       />
       <TextField
-        label="Disc %"
+        label="Discount"
         type="number"
-        {...register(`items.${index}.discountPercent`)}
-        error={Boolean(rowErrors?.discountPercent)}
-        helperText={rowErrors?.discountPercent?.message}
-        slotProps={{ htmlInput: { step: 0.01, min: 0, max: 100, inputMode: 'decimal', 'aria-label': `Discount for row ${index + 1}` } }}
+        {...register(`items.${index}.discountAmount`)}
+        error={Boolean(rowErrors?.discountAmount)}
+        helperText={rowErrors?.discountAmount?.message}
+        slotProps={{
+          input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> },
+          htmlInput: { step: 0.01, min: 0, inputMode: 'decimal', 'aria-label': `Discount in rupees for row ${index + 1}` },
+        }}
       />
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: { xs: 'flex-start', md: 'flex-end' }, height: 40, gridColumn: { xs: '1 / 2', md: 'auto' } }}>
         <Typography sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatCurrency(amount)}</Typography>
@@ -229,10 +268,11 @@ function toForm(purchase) {
     company: { _id: purchase.company, name: purchase.companyName },
     invoiceNo: purchase.invoiceNo ?? '',
     date: appTime(purchase.date),
-    items: purchase.items.map((i) => ({ _id: i._id, product: { _id: i.product, name: i.productName, stock: i.currentStock }, productName: i.productName, qty: i.qty, rate: i.rate, discountPercent: i.discountPercent || '' })),
+    items: padRows(purchase.items.map((i) => ({ _id: i._id, product: { _id: i.product, name: i.productName, stock: i.currentStock }, productName: i.productName, qty: i.qty, rate: i.rate, discountAmount: legacyDiscount(i) || '' }))),
     notes: purchase.notes ?? '',
     gstEnabled: Boolean(purchase.gst?.enabled),
     gstPercent: purchase.gst?.enabled ? purchase.gst.percent ?? purchase.gst.cgstPercent + purchase.gst.sgstPercent : '',
+    roundOff: roundOffModeOf(purchase.roundOff),
     paidAmount: 0,
     mode: 'cash',
     reference: '',
@@ -240,7 +280,7 @@ function toForm(purchase) {
 }
 
 const NEW_DEFAULTS = () => ({
-  company: null, invoiceNo: '', date: now(), items: [emptyRow()], notes: '', gstEnabled: false, gstPercent: '', paidAmount: '', mode: 'cash', reference: '',
+  company: null, invoiceNo: '', date: now(), items: padRows([]), notes: '', gstEnabled: false, gstPercent: '', roundOff: 'none', paidAmount: '', mode: 'cash', reference: '',
 });
 
 function Editor({ purchase }) {
@@ -258,15 +298,39 @@ function Editor({ purchase }) {
   // The version the form was filled from. A background refetch may bring a newer `purchase`; sending that
   // version would let these older values overwrite someone else's changes without a conflict.
   const loadedVersion = useRef(purchase?.updatedAt);
-  const { control, register, handleSubmit, setValue, setError, formState: { errors, isDirty, isSubmitting } } = useForm({
+  const { control, register, handleSubmit, setValue, setError, getValues, formState: { errors, isDirty, isSubmitting } } = useForm({
     resolver: zodResolver(schema),
     defaultValues: defaults,
   });
   const { fields, append, remove } = useFieldArray({ control, name: 'items' });
+
+  // ---- Item rows: Enter moves to the next row's product box, opening a new row from the last one.
+  const rowsRef = useRef(null);
+  const focusRow = useRef(null);
+  const focusProduct = (index) => {
+    const input = rowsRef.current?.querySelector(`[data-item-row="${index}"] input`);
+    if (!input) return false;
+    input.focus();
+    input.select?.();
+    return true;
+  };
+  // A row opened by Enter or "Add row" exists in the DOM only after this render.
+  useEffect(() => {
+    if (focusRow.current !== null && focusProduct(focusRow.current)) focusRow.current = null;
+  }, [fields.length]);
+  const addRow = () => {
+    focusRow.current = fields.length;
+    append(emptyRow(), { shouldFocus: false });
+  };
+  const handleEnter = (index) => {
+    if (index < fields.length - 1) focusProduct(index + 1);
+    else addRow();
+  };
   const items = useWatch({ control, name: 'items' });
   const gstEnabled = useWatch({ control, name: 'gstEnabled' });
   const gstPercent = useWatch({ control, name: 'gstPercent' });
-  const totals = purchaseTotals(items, { gstEnabled, gstPercent });
+  const roundOff = useWatch({ control, name: 'roundOff' });
+  const totals = purchaseTotals(items, { gstEnabled, gstPercent, roundOff });
   const { total } = totals;
   // Rows with a product picked or typed; empty rows don't count.
   const productCount = (items ?? []).filter((i) => i.product || i.productName?.trim()).length;
@@ -335,23 +399,25 @@ function Editor({ purchase }) {
         return;
       }
     }
-    const rows = v.items.map((i) => ({ ...(i._id ? { _id: i._id } : {}), ...(i.product ? { product: i.product._id } : { productName: i.productName }), qty: Number(i.qty), rate: roundMoney(i.rate), discountPercent: num(i.discountPercent) }));
+    const rows = v.items.map((i) => ({ ...(i._id ? { _id: i._id } : {}), ...(i.product ? { product: i.product._id } : { productName: i.productName }), qty: Number(i.qty), rate: roundMoney(i.rate), discountPercent: 0, discountAmount: roundMoney(i.discountAmount) }));
     const gst = { enabled: v.gstEnabled, percent: v.gstEnabled ? num(v.gstPercent) : 0 };
     const body = isEdit
-      ? { invoiceNo: v.invoiceNo, date: toIsoDate(v.date), items: rows, gst, notes: v.notes, updatedAt: loadedVersion.current, requestId: requestId.current }
+      ? { invoiceNo: v.invoiceNo, date: toIsoDate(v.date), items: rows, gst, roundOff: v.roundOff, notes: v.notes, updatedAt: loadedVersion.current, requestId: requestId.current }
       : {
           company: v.company._id,
           invoiceNo: v.invoiceNo,
           date: toIsoDate(v.date),
           items: rows,
           gst,
+          roundOff: v.roundOff,
           notes: v.notes,
           payment: { amount: roundMoney(v.paidAmount), mode: v.mode, reference: v.reference },
           requestId: requestId.current,
         };
+    const rowIndexes = sentRowIndexes(getValues('items'));
     return mutation.mutateAsync(body).catch((error) => {
       if (needsGstinError(error)) fetchCompany(v.company._id).then((c) => openGstinForm(c, true)).catch(() => {});
-      applyServerErrors(error, (field, e) => field !== 'gstin' && setError(field, e));
+      applyServerErrors(error, (field, e) => field !== 'gstin' && setError(remapItemField(field, rowIndexes), e));
     });
   });
 
@@ -359,7 +425,7 @@ function Editor({ purchase }) {
 
   return (
     <>
-    <Box component="form" noValidate onSubmit={submit} onKeyDown={preventEnterSubmit}>
+    <Box component="form" noValidate onSubmit={submit} onKeyDown={editorFormKeyDown} ref={noNumberWheelRef}>
       <PageHeader
         breadcrumbs={[{ label: 'Purchases', to: ROUTES.PURCHASES }, ...(isEdit ? [{ label: purchase.purchaseNo, to: back }] : []), { label: isEdit ? 'Edit' : 'New purchase' }]}
         title={isEdit ? `Edit ${purchase.purchaseNo}` : 'New purchase'}
@@ -401,20 +467,19 @@ function Editor({ purchase }) {
             <SectionHeader
               title="Items"
               subtitle="Pick a product, or type a new name: it is added to your catalogue when you save."
-              action={<Button size="small" variant="outlined" startIcon={<Plus size={16} />} onClick={() => append(emptyRow())}>Add row</Button>}
             />
             <Box sx={{ display: { xs: 'none', md: 'grid' }, gridTemplateColumns: ITEM_GRID, gap: 1.5, px: 0, pb: 1, mb: 1.5, borderBottom: 1, borderColor: 'divider' }}>
-              {['Product', 'Qty', 'Rate', 'Disc %', 'Amount', ''].map((h, i) => (
+              {['Product', 'Qty', 'Rate', 'Discount ₹', 'Amount', ''].map((h, i) => (
                 <Typography key={i} variant="overline" color="text.secondary" sx={{ textAlign: i === 4 ? 'right' : 'left', pl: i === 0 ? 3.25 : 0 }}>{h}</Typography>
               ))}
             </Box>
-            <Box sx={{ display: 'grid', gap: { xs: 1.5, md: 2 } }}>
+            <Box ref={rowsRef} sx={{ display: 'grid', gap: { xs: 1.5, md: 2 } }}>
               {fields.map((f, index) => (
-                <ItemRow key={f.id} index={index} control={control} register={register} errors={errors} remove={remove} canRemove={fields.length > 1} setValue={setValue} />
+                <ItemRow key={f.id} index={index} control={control} register={register} errors={errors} remove={remove} canRemove={fields.length > 1} setValue={setValue} onEnter={handleEnter} />
               ))}
             </Box>
             {errors.items?.message && <Typography color="error" variant="body2" sx={{ mt: 1 }}>{errors.items.message}</Typography>}
-            <Button sx={{ mt: 2 }} startIcon={<Plus size={16} />} onClick={() => append(emptyRow())}>Add another product</Button>
+            <Button sx={{ mt: 2 }} startIcon={<Plus size={16} />} onClick={addRow}>Add another product</Button>
           </Card>
 
           <Card sx={{ p: cardPadding }}>
@@ -465,16 +530,14 @@ function Editor({ purchase }) {
                 ) : gstin ? (
                   <SummaryLine label="Company GSTIN" value={gstin} />
                 ) : null}
-                <TextField
-                  label="GST %"
-                  type="number"
-                  {...register('gstPercent')}
-                  error={Boolean(errors.gstPercent)}
-                  helperText={errors.gstPercent?.message ?? 'Split equally into CGST and SGST'}
-                  slotProps={{ input: { endAdornment: <InputAdornment position="end">%</InputAdornment> }, htmlInput: { step: 0.01, min: 0, max: 100, inputMode: 'decimal' } }}
-                />
+                <GstRateSelect control={control} />
                 <SummaryLine label={`CGST (${totals.half}%)`} value={formatCurrency(totals.cgst)} />
                 <SummaryLine label={`SGST (${totals.half}%)`} value={formatCurrency(totals.sgst)} />
+              </Box>
+            )}
+            {totals.roundOff !== 0 && (
+              <Box sx={{ mt: 1.5 }}>
+                <SummaryLine label="Round off" value={formatRoundOff(totals.roundOff)} />
               </Box>
             )}
             <Divider sx={{ my: 1.5 }} />
@@ -482,6 +545,7 @@ function Editor({ purchase }) {
               <Typography variant="subtitle1">Total</Typography>
               <Typography variant="kpi" color="primary.main">{formatCurrency(total)}</Typography>
             </Box>
+            {totals.rounding.hasPaise && <RoundOffBox control={control} rounding={totals.rounding} sx={{ mt: 1.5 }} />}
             {isEdit && (
               <Box sx={{ mt: 1.5, display: 'grid', gap: 0.75 }}>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>

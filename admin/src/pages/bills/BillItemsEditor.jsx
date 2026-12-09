@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { Controller, useFieldArray, useWatch } from 'react-hook-form';
 import { Box, Button, IconButton, InputAdornment, TextField, Tooltip, Typography } from '@mui/material';
 import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
@@ -6,6 +6,7 @@ import { ProductPicker } from '../../components/common/ProductPicker';
 import { formatCurrency, formatNumber } from '../../utils/format';
 import { radius } from '../../theme/theme';
 import { lineAmount } from './billMath';
+import { itemRowKeyDown } from '../../components/common/FormActionBar';
 
 export const emptyItem = () => ({
   _id: undefined,
@@ -19,6 +20,14 @@ export const emptyItem = () => ({
   origProduct: null,
   origQty: 0,
 });
+
+/** Rows a new bill starts with. Rows left empty are skipped on save. */
+export const DEFAULT_ITEM_ROWS = 5;
+const MAX_ROWS = 100;
+
+/** A row nobody has typed into (or picked a product for). */
+export const isBlankItem = (item) =>
+  !item?.product && ['description', 'shadeNo', 'qty', 'rate', 'discountPercent'].every((k) => String(item?.[k] ?? '').trim() === '');
 
 // Sr. No. | Description | Shade no. | Qty | Rate | Disc % | Amount | remove
 const GRID = { md: '40px minmax(200px, 1fr) 104px 88px 108px 76px 100px 36px' };
@@ -55,7 +64,7 @@ function HeaderRow() {
   );
 }
 
-const ItemRow = memo(function ItemRow({ index, control, setValue, errors, canRemove, onRemove }) {
+const ItemRow = memo(function ItemRow({ index, control, setValue, errors, canRemove, onRemove, onEnter }) {
   const row = useWatch({ control, name: `items.${index}` }) ?? {};
   const amount = lineAmount(row.qty, row.rate, row.discountPercent);
   const rowErrors = errors?.items?.[index] ?? {};
@@ -93,6 +102,8 @@ const ItemRow = memo(function ItemRow({ index, control, setValue, errors, canRem
 
   return (
     <Box
+      data-item-row={index}
+      onKeyDown={(e) => itemRowKeyDown(e, index, onEnter)}
       sx={{
         display: 'grid',
         gridTemplateColumns: { xs: '1fr 1fr', md: GRID.md },
@@ -237,9 +248,36 @@ const ItemRow = memo(function ItemRow({ index, control, setValue, errors, canRem
 export function BillItemsEditor({ control, setValue, errors }) {
   const { fields, append, remove } = useFieldArray({ control, name: 'items', keyName: 'key' });
   const listError = errors?.items?.message ?? errors?.items?.root?.message;
+  const containerRef = useRef(null);
+  const focusRow = useRef(null);
+
+  const focusDescription = (index) => {
+    const input = containerRef.current?.querySelector(`[data-item-row="${index}"] input`);
+    if (!input) return false;
+    input.focus();
+    input.select?.();
+    return true;
+  };
+
+  // A row opened by Enter or "Add item" exists in the DOM only after this render.
+  useEffect(() => {
+    if (focusRow.current !== null && focusDescription(focusRow.current)) focusRow.current = null;
+  }, [fields.length]);
+
+  const addRow = () => {
+    if (fields.length >= MAX_ROWS) return;
+    focusRow.current = fields.length;
+    append(emptyItem(), { shouldFocus: false });
+  };
+
+  // Enter moves to the next row's description, opening a new row from the last one.
+  const handleEnter = (index) => {
+    if (index < fields.length - 1) focusDescription(index + 1);
+    else addRow();
+  };
 
   return (
-    <Box sx={{ display: 'grid', gap: { xs: 1.5, md: 0 } }}>
+    <Box ref={containerRef} sx={{ display: 'grid', gap: { xs: 1.5, md: 0 } }}>
       <HeaderRow />
       {fields.map((field, index) => (
         <ItemRow
@@ -250,11 +288,12 @@ export function BillItemsEditor({ control, setValue, errors }) {
           errors={errors}
           canRemove={fields.length > 1}
           onRemove={() => remove(index)}
+          onEnter={handleEnter}
         />
       ))}
       {listError && <Typography variant="caption" color="error" sx={{ mt: 1 }}>{listError}</Typography>}
       <Box sx={{ mt: 1.5 }}>
-        <Button variant="outlined" startIcon={<Plus size={18} />} onClick={() => append(emptyItem())} sx={{ width: { xs: '100%', sm: 'auto' } }}>
+        <Button variant="outlined" startIcon={<Plus size={18} />} onClick={addRow} disabled={fields.length >= MAX_ROWS} sx={{ width: { xs: '100%', sm: 'auto' } }}>
           Add item
         </Button>
       </Box>

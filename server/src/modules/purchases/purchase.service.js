@@ -7,7 +7,7 @@ import { SupplierPayment } from '../../models/SupplierPayment.js';
 import { PAYMENT_STATUS, PURCHASE_PREFIX } from '../../constants/index.js';
 import { logger } from '../../config/logger.js';
 import { ApiError } from '../../utils/ApiError.js';
-import { lineAmount, paymentStatusOf, roundMoney, roundQty, sumMoney } from '../../utils/money.js';
+import { lineAmount, paymentStatusOf, roundMoney, roundOffOf, roundQty, sumMoney } from '../../utils/money.js';
 import { buildPaginationMeta, dateRange, escapeRegex, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
 import { isDuplicateKey, runInTransaction, runOnceInTransaction } from '../../services/transaction.js';
 import { allocateNumber, numberContext, resyncCounter } from '../../services/numbering.js';
@@ -37,15 +37,20 @@ const purchaseNumbering = async () => {
 function buildItems(rows, products, keepIds = new Set()) {
   return rows.map((row) => {
     const product = products.get(String(row.product));
+    const qty = roundQty(row.qty);
+    const discountAmount = roundMoney(row.discountAmount ?? 0);
+    const amount = roundMoney(Math.max(0, lineAmount(row.qty, row.rate, row.discountPercent) - discountAmount));
     return {
       _id: row._id && keepIds.has(String(row._id)) ? new mongoose.Types.ObjectId(row._id) : new mongoose.Types.ObjectId(),
       product: product._id,
       productName: product.name,
-      qty: roundQty(row.qty),
+      qty,
       rate: roundMoney(row.rate),
       discountPercent: row.discountPercent ?? 0,
-      netRate: roundMoney(row.rate * (1 - (row.discountPercent ?? 0) / 100)),
-      amount: lineAmount(row.qty, row.rate, row.discountPercent),
+      discountAmount,
+      // Unit cost after the row discount, spread over the qty.
+      netRate: qty > 0 ? roundMoney(amount / qty) : roundMoney(row.rate),
+      amount,
     };
   });
 }
@@ -54,7 +59,7 @@ function buildItems(rows, products, keepIds = new Set()) {
  * Subtotal (qty × rate), row discounts, GST (half CGST, half SGST) on the amount after discount, and the total.
  * GST off stores zero rates, so a later toggle starts clean.
  */
-function purchaseTotals(items, gst = {}) {
+function purchaseTotals(items, gst = {}, roundOffMode = 'none') {
   const subtotal = sumMoney(items.map((i) => roundMoney(i.qty * i.rate)));
   const net = sumMoney(items.map((i) => i.amount));
   const enabled = Boolean(gst.enabled);
@@ -63,11 +68,14 @@ function purchaseTotals(items, gst = {}) {
   const half = percent / 2;
   const cgst = roundMoney((net * half) / 100);
   const sgst = cgst;
+  const exact = roundMoney(net + cgst + sgst);
+  const roundOff = roundOffOf(exact, roundOffMode);
   return {
     subtotal,
     discount: roundMoney(subtotal - net),
     gst: { enabled, percent, cgstPercent: half, sgstPercent: half, cgst, sgst },
-    total: roundMoney(net + cgst + sgst),
+    roundOff,
+    total: roundMoney(exact + roundOff),
   };
 }
 
@@ -285,7 +293,7 @@ async function savePurchase(body, ctx, context, session) {
   const resolved = await resolveTypedProducts(rows, ctx, session);
   const products = await loadProducts(resolved.map((r) => r.product), session, { activeOnly: true });
   const items = buildItems(resolved, products);
-  const totals = purchaseTotals(items, gst);
+  const totals = purchaseTotals(items, gst, body.roundOff);
   if (totals.gst.enabled && !company.gstin) throw needsGstin();
   const { total } = totals;
   if (payment.amount > total + 0.004) {
@@ -348,7 +356,7 @@ const needsGstin = () => ApiError.badRequest(NEEDS_GSTIN, [{ field: 'gstin', mes
 const EDIT_CONFLICT = 'This purchase was changed somewhere else after you opened it. Reload it and make your changes again.';
 
 // Same shape as a bill's item snapshot, so both histories render alike.
-const itemSnapshot = ({ productName, qty, rate, discountPercent, amount }) => ({ description: productName, qty, rate, discountPercent, amount });
+const itemSnapshot = ({ productName, qty, rate, discountPercent, discountAmount, amount }) => ({ description: productName, qty, rate, discountPercent, discountAmount, amount });
 
 function diffPurchase(current, next) {
   const changes = [];
@@ -365,6 +373,7 @@ function diffPurchase(current, next) {
     add(`items.${item._id}.qty`, `${row} qty`, prev.qty, item.qty);
     add(`items.${item._id}.rate`, `${row} rate`, prev.rate, item.rate);
     add(`items.${item._id}.discountPercent`, `${row} discount %`, prev.discountPercent ?? 0, item.discountPercent);
+    add(`items.${item._id}.discountAmount`, `${row} discount`, prev.discountAmount ?? 0, item.discountAmount ?? 0);
     return null;
   });
   current.items.forEach((prev, idx) => {
@@ -372,6 +381,7 @@ function diffPurchase(current, next) {
   });
   const gstLabel = (g) => (g?.enabled ? `${g.percent ?? g.cgstPercent + g.sgstPercent}%` : 'Off');
   add('gst', 'GST', gstLabel(current.gst), gstLabel(next.gst));
+  add('roundOff', 'Round off', current.roundOff ?? 0, next.roundOff ?? 0);
   add('notes', 'Notes', current.notes, next.notes);
   add('total', 'Total amount', current.total, next.total);
   return changes;
@@ -397,7 +407,7 @@ export async function updatePurchase(id, body, ctx) {
         if (!p.isActive && !onPurchase.has(String(p._id))) throw ApiError.badRequest(`"${p.name}" is inactive. Activate it in Products first.`);
       }
       const items = buildItems(rows, products, new Set(current.items.map((i) => String(i._id))));
-      const totals = purchaseTotals(items, body.gst);
+      const totals = purchaseTotals(items, body.gst, body.roundOff);
       if (totals.gst.enabled && !(await Company.findById(current.company).select('gstin').session(session).lean())?.gstin) throw needsGstin();
       const { total } = totals;
       if (total < current.paidAmount - 0.004) {

@@ -5,7 +5,7 @@ import { Payment } from '../../models/Payment.js';
 import { BILL_RETENTION_DAYS, LEDGER_MODE, PAYMENT_KIND, PAYMENT_STATUS } from '../../constants/index.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { logger } from '../../config/logger.js';
-import { lineAmount, paymentStatusOf, roundMoney, roundQty, sumMoney } from '../../utils/money.js';
+import { lineAmount, paymentStatusOf, roundMoney, roundOffModeOf, roundOffOf, roundQty, sumMoney } from '../../utils/money.js';
 import { buildPaginationMeta, dateRange, escapeRegex, searchWords, sortSpec, wordPrefixFilter } from '../../utils/query.js';
 import { isDuplicateKey, runInTransaction, runOnceInTransaction } from '../../services/transaction.js';
 import { allocateNumber, numberContext, peekNumber, resyncCounter, sequenceOf } from '../../services/numbering.js';
@@ -52,7 +52,7 @@ function buildItems(rows, products, keepIds = new Set()) {
  * Subtotal, row discounts, extra discount, then GST (half CGST, half SGST) on the amount after all discounts.
  * GST off stores zero rates, so a later toggle starts clean. Same rule as purchases.
  */
-function computeTotals(items, extraDiscount, gst = {}) {
+function computeTotals(items, extraDiscount, gst = {}, roundOffMode = 'none') {
   const subtotal = sumMoney(items.map((i) => i.qty * i.rate));
   const net = sumMoney(items.map((i) => i.amount));
   if (extraDiscount > net + 0.004) {
@@ -66,12 +66,15 @@ function computeTotals(items, extraDiscount, gst = {}) {
   const half = percent / 2;
   const cgst = roundMoney((taxable * half) / 100);
   const sgst = cgst;
+  const exact = roundMoney(taxable + cgst + sgst);
+  const roundOff = roundOffOf(exact, roundOffMode);
   return {
     subtotal,
     itemDiscount: roundMoney(subtotal - net),
     extraDiscount: roundMoney(extraDiscount),
     gst: { enabled, percent, cgstPercent: half, sgstPercent: half, cgst, sgst },
-    total: roundMoney(taxable + cgst + sgst),
+    roundOff,
+    total: roundMoney(exact + roundOff),
   };
 }
 
@@ -242,7 +245,7 @@ async function saveBill(body, ctx, { context }, session) {
   const customer = await upsertCustomer(customerInput, session);
   const products = await loadProducts(rows.map((r) => r.product), session, { activeOnly: true });
   const items = buildItems(rows, products);
-  const totals = computeTotals(items, extraDiscount, gst);
+  const totals = computeTotals(items, extraDiscount, gst, body.roundOff);
   if (totals.gst.enabled && !customer.gstin) throw needsGstin();
 
   // Advance first (if asked), then the cash received; anything over the due becomes new advance.
@@ -384,6 +387,7 @@ function diffBill(current, next) {
   changes.push(...diffItems(current.items, next.items));
   add('extraDiscount', 'Extra discount', current.extraDiscount ?? 0, next.extraDiscount);
   add('gst', 'GST', gstLabel(current.gst), gstLabel(next.gst));
+  add('roundOff', 'Round off', current.roundOff ?? 0, next.roundOff ?? 0);
   add('notes', 'Notes', current.notes ?? '', next.notes);
   add('total', 'Total amount', current.total, next.total);
   return changes;
@@ -411,7 +415,8 @@ export async function updateBill(id, body, ctx) {
     }
 
     const items = buildItems(body.items, products, new Set(current.items.map((i) => String(i._id))));
-    const totals = computeTotals(items, body.extraDiscount, body.gst ?? current.gst);
+    // Left out: the bill keeps rounding the way it was saved.
+    const totals = computeTotals(items, body.extraDiscount, body.gst ?? current.gst, body.roundOff ?? roundOffModeOf(current.roundOff));
     // A bill saved before the customer had a GSTIN picks it up on its next edit.
     const customerGstin = current.customerGstin
       || (await Customer.findById(current.customer).select('gstin').session(session).lean())?.gstin

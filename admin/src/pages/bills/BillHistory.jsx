@@ -10,7 +10,8 @@ const MONEY_LABEL = /discount|total|amount|paid|due|pending|rate|advance/i;
 
 const describeItem = (i) => {
   const qty = formatNumber(i.qty);
-  const disc = Number(i.discountPercent) ? ` less ${formatNumber(i.discountPercent)}%` : '';
+  const disc = (Number(i.discountPercent) ? ` less ${formatNumber(i.discountPercent)}%` : '')
+    + (Number(i.discountAmount) ? ` less ${formatCurrency(i.discountAmount)}` : '');
   return `${i.description}: ${qty} × ${formatCurrency(i.rate)}${disc} = ${formatCurrency(i.amount)}`;
 };
 

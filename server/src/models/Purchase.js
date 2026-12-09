@@ -10,10 +10,12 @@ const purchaseItemSchema = new mongoose.Schema({
   productName: { type: String, required: true, trim: true, maxlength: 150 },
   qty: { type: Number, required: true, min: 0 },
   rate: { type: Number, required: true, min: 0 },
+  // Older purchases took a % off the row; new ones take a rupee amount off the whole row.
   discountPercent: { type: Number, min: 0, max: 100, default: 0 },
+  discountAmount: { type: Number, min: 0, default: 0 },
   // Unit cost after the row discount, before GST: what the stock is valued at.
   netRate: { type: Number, min: 0 },
-  // qty × rate less the row discount.
+  // qty × rate less the row discount (% first, then the rupee amount).
   amount: { type: Number, required: true, min: 0 },
 });
 
@@ -48,7 +50,9 @@ const purchaseSchema = new mongoose.Schema(
     subtotal: { type: Number, min: 0 },
     discount: { type: Number, min: 0, default: 0 },
     gst: { type: gstSchema, default: () => ({}) },
-    // subtotal − discount + CGST + SGST.
+    // Paise added (+) or taken off (−) so the total is whole rupees; 0 when not rounded.
+    roundOff: { type: Number, min: -0.99, max: 0.99, default: 0 },
+    // subtotal − discount + CGST + SGST + roundOff.
     total: { type: Number, required: true, min: 0 },
     paidAmount: { type: Number, default: 0, min: 0 },
     balanceDue: { type: Number, default: 0, min: 0 },
