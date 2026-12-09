@@ -178,7 +178,7 @@ export function cellText(row, column, report) {
 
 // Report text
 
-/** Whether the report has an opening balance line (outstanding opens with opening dues only). */
+/** Whether the report has an opening balance line (outstanding opens with opening balances only). */
 export const hasOpening = (report) => report?.type !== 'outstanding' || report?.sections?.some((s) => s.opening);
 
 export const isMultiSection = (report) => (report?.sections?.length ?? 0) > 1 || (report?.partyKind && !report?.party && report?.type !== 'sales' && report?.type !== 'purchase');

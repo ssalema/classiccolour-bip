@@ -215,7 +215,7 @@ export default function CustomerDetailPage() {
   const outstanding = stats.outstanding ?? 0;
   const openingBalance = customer?.openingBalance ?? 0;
   const openingDue = customer?.openingDue ?? 0;
-  const pendingHelper = openingDue > 0 ? `Includes ${formatCurrency(openingDue)} opening balance` : outstanding > 0 ? 'Still to collect' : 'Nothing pending';
+  const pendingHelper = openingDue > 0 ? `All bills + ${formatCurrency(openingDue)} opening balance` : outstanding > 0 ? 'Across all bills' : 'Nothing pending';
   const canPay = can(P.PAYMENTS_RECORD);
   const canManage = can(P.CUSTOMERS_MANAGE);
   const closeMenu = () => setMenuAnchor(null);
@@ -307,7 +307,7 @@ export default function CustomerDetailPage() {
       <Box sx={{ display: 'grid', gap: { xs: 1.5, sm: 2 }, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, mb: 3 }}>
         <StatCard label="Total billed" value={formatCurrency(stats.totalBilled)} icon={ReceiptText} />
         <StatCard label="Total paid" value={formatCurrency(stats.totalPaid)} icon={CircleDollarSign} tone="success" />
-        <StatCard label="Pending" value={formatCurrency(outstanding)} icon={HandCoins} tone="error" helper={pendingHelper} />
+        <StatCard label="Total pending" value={formatCurrency(outstanding)} icon={HandCoins} tone="error" helper={pendingHelper} />
         <StatCard label="Advance balance" value={formatCurrency(advance)} icon={WalletCards} tone="secondary" helper={advance > 0 ? 'Used on the next bill' : 'No credit held'} />
       </Box>
 
@@ -325,6 +325,7 @@ export default function CustomerDetailPage() {
         title="Record payment"
         subtitle={customer?.name}
         due={outstanding > 0 ? outstanding : undefined}
+        dueLabel="Customer total pending"
         toggle={{ name: 'applyToBills', label: openingDue > 0 ? 'Settle pending first (opening balance, then bills)' : 'Settle unpaid bills first (oldest first)', default: true, help: 'Anything left becomes advance' }}
         note={outstanding > 0 ? undefined : 'No bills are pending, so this amount is kept as advance for the next bill.'}
         onSubmit={(body) => pay.mutateAsync(body)}

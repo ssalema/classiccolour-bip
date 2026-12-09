@@ -164,7 +164,7 @@ export async function getBill(id) {
   if (!bill) throw ApiError.notFound('Bill not found');
   const [payments, customer] = await Promise.all([
     Payment.find({ bill: bill._id }).sort({ date: -1, _id: -1 }).lean(),
-    Customer.findById(bill.customer).select('name phone address gstin advanceBalance stats').lean(),
+    Customer.findById(bill.customer).select('name phone address gstin advanceBalance openingDue stats').lean(),
   ]);
   return { ...bill, payments, customerAccount: customer };
 }

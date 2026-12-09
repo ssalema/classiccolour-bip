@@ -27,7 +27,7 @@ const MONEY_COLUMNS = { debit: 'Debit', credit: 'Credit', balance: 'Balance' };
 export const LEDGERS = Object.freeze({
   customer: {
     label: 'Customer Ledger',
-    description: 'Opening dues, bills, payments, advances, refunds and what each customer owes.',
+    description: 'Opening balance, bills, payments, advances, refunds and what each customer owes.',
     party: 'customer',
     unit: 'money',
     opening: 'all',
@@ -36,7 +36,7 @@ export const LEDGERS = Object.freeze({
     adjustments: true,
     columns: MONEY_COLUMNS,
     types: {
-      opening: 'Opening dues',
+      opening: 'Opening balance',
       bill: 'Bill',
       bill_edit: 'Bill edited',
       bill_cancel: 'Bill cancelled',
@@ -145,7 +145,7 @@ export const LEDGERS = Object.freeze({
     },
   },
   outstanding: {
-    label: 'Outstanding Ledger',
+    label: 'Pending Ledger',
     description: 'Unpaid bills or purchase invoices with what is pending and how old it is.',
     party: 'partyType',
     unit: 'money',
@@ -153,7 +153,7 @@ export const LEDGERS = Object.freeze({
     modes: [],
     columns: { debit: 'Amount', credit: 'Settled', balance: 'Pending' },
     types: {
-      opening: 'Opening dues',
+      opening: 'Opening balance',
       bill: 'Bill',
       purchase: 'Purchase invoice',
     },

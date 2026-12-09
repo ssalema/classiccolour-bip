@@ -51,7 +51,7 @@ export function LedgerTotals({ report, loading }) {
   const entries = report?.sections?.reduce((s, x) => s + (x.count ?? 0), 0) ?? 0;
   return (
     <StatGrid>
-      <StatCard loading={loading} icon={History} tone="info" label={outstanding ? 'Opening dues' : 'Opening balance'} value={formatBalance(t.opening, unit)} helper={report?.period?.from ? `as on ${formatRowDate(report.period.from)}` : 'from the first entry'} />
+      <StatCard loading={loading} icon={History} tone="info" label="Opening balance" value={formatBalance(t.opening, unit)} helper={report?.period?.from ? `as on ${formatRowDate(report.period.from)}` : 'from the first entry'} />
       <StatCard loading={loading} icon={ArrowUpRight} tone="primary" label={`Total ${(names.debit ?? 'debit').toLowerCase()}`} value={formatValue(t.debit, unit)} helper={`${entries} ${entries === 1 ? 'entry' : 'entries'}`} />
       <StatCard loading={loading} icon={ArrowDownLeft} tone="secondary" label={`Total ${(names.credit ?? 'credit').toLowerCase()}`} value={formatValue(t.credit, unit)} helper={isMultiSection(report) ? `${accounts} ${accounts === 1 ? 'account' : 'accounts'}` : ' '} />
       <StatCard loading={loading} icon={Scale} tone="warning" label={outstanding ? 'Total pending' : 'Closing balance'} value={formatBalance(t.closing, unit)} helper={report?.period?.to ? `as on ${formatRowDate(report.period.to)}` : 'as of today'} />
@@ -167,7 +167,7 @@ function DetailedSection({ section, report, columns, showName }) {
             </TableRow>
           </TableHead>
           <TableBody>
-            {opening && balanceLine(report.type === 'outstanding' ? 'Opening dues' : 'Opening balance', section.opening, { date: report.period?.from })}
+            {opening && balanceLine('Opening balance', section.opening, { date: report.period?.from })}
             {rows.slice(0, shown).map((r) => {
               const memo = r.memo !== null && r.memo !== undefined;
               return (
@@ -250,7 +250,7 @@ function SummaryTable({ report, onOpenAccount }) {
   const t = report.totals;
   const head = [
     { key: 'name', label: multi ? (report.partyKind === 'product' ? 'Product' : 'Account') : 'Month' },
-    { key: 'opening', label: outstanding ? 'Opening dues' : 'Opening', amount: true },
+    { key: 'opening', label: outstanding ? 'Opening balance' : 'Opening', amount: true },
     { key: 'debit', label: names.debit ?? 'Debit', amount: true },
     { key: 'credit', label: names.credit ?? 'Credit', amount: true },
     { key: 'closing', label: outstanding ? 'Pending' : 'Closing', amount: true },

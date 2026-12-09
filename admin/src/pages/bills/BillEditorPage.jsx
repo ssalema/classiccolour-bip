@@ -14,7 +14,7 @@ import { queryKeys } from '../../api/queryKeys';
 import { useApiMutation } from '../../hooks/useApiMutation';
 import { useDebounce } from '../../hooks/useDebounce';
 import { appTime, atCurrentTime, now } from '../../utils/appTime';
-import { formatCurrency } from '../../utils/format';
+import { formatCurrency, roundMoney } from '../../utils/format';
 import { applyServerErrors } from '../../utils/errors';
 import { newRequestId } from '../../utils/requestId';
 import { PAYMENT_MODES, PAYMENT_MODE_LABELS, ROUTES } from '../../config/constants';
@@ -285,6 +285,11 @@ function TotalsPanel({ control, register, errors, isEdit, bill, customer, gstin,
   const dueNow = isEdit ? editDue : totals.total;
   const canUseAdvance = advanceBalance > 0 && dueNow > 0;
   const pay = paymentBreakdown({ total: dueNow, received: payAmount, advanceBalance, useAdvance: useAdvance && canUseAdvance });
+  // The customer's pending on their other bills (and opening balance): today's total less what this bill already owes.
+  // Saving moves the customer's total by exactly this bill's change, so "after save" is that plus this bill's pending.
+  const customerPending = customer?.stats?.outstanding ?? 0;
+  const otherPending = Math.max(0, roundMoney(customerPending - (isEdit && !bill?.deletedAt ? (bill?.balanceDue ?? 0) : 0)));
+  const pendingAfterSave = roundMoney(otherPending + pay.balanceDue);
 
   return (
     <Card sx={{ p: cardPadding, position: { lg: 'sticky' }, top: { lg: 88 }, display: 'grid', gap: 1.25 }}>
@@ -396,7 +401,14 @@ function TotalsPanel({ control, register, errors, isEdit, bill, customer, gstin,
       <Box sx={{ display: 'grid', gap: 0.75, bgcolor: 'surface.muted', borderRadius: radius.md, p: 1.5 }}>
         {pay.advanceApplied > 0 && <Row label="Advance applied" value={formatCurrency(pay.advanceApplied)} />}
         <Row label="Paid now" value={formatCurrency(pay.cashApplied)} />
-        <Row label="Pending" value={formatCurrency(pay.balanceDue)} strong tone={pay.balanceDue > 0 ? 'error.main' : 'success.main'} />
+        <Row label="Pending on this bill" value={formatCurrency(pay.balanceDue)} strong tone={pay.balanceDue > 0 ? 'error.main' : 'success.main'} />
+        {customer && otherPending > 0 && (
+          <>
+            <Divider sx={{ my: 0.25 }} />
+            <Row label="Pending on other bills" value={formatCurrency(otherPending)} />
+            <Row label="Customer total pending after save" value={formatCurrency(pendingAfterSave)} strong tone="error.main" />
+          </>
+        )}
       </Box>
       {pay.toAdvance > 0 && (
         <Alert severity="info" variant="outlined" icon={<Wallet size={18} />} sx={{ py: 0 }}>
@@ -748,7 +760,7 @@ export default function BillEditorPage() {
               {customer && (advance > 0 || outstanding > 0) && (
                 <Stack direction="row" spacing={1} sx={{ gridColumn: { sm: '1 / -1' }, flexWrap: 'wrap', rowGap: 1 }}>
                   {advance > 0 && <Chip color="secondary" variant="outlined" label={`Advance ${formatCurrency(advance)}`} />}
-                  {outstanding > 0 && <Chip color="error" variant="outlined" label={`Pending ${formatCurrency(outstanding)}`} />}
+                  {outstanding > 0 && <Chip color="error" variant="outlined" label={`Customer total pending ${formatCurrency(outstanding)}`} />}
                 </Stack>
               )}
             </Box>

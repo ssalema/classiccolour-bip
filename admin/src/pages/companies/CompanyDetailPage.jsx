@@ -268,7 +268,7 @@ export default function CompanyDetailPage() {
         <StatCard label="Purchases" value={formatNumber(stats.purchaseCount)} icon={ShoppingCart} />
         <StatCard label="Total purchased" value={formatCurrency(stats.totalPurchased)} icon={Wallet} tone="secondary" />
         <StatCard label="Paid" value={formatCurrency(stats.totalPaid)} icon={CircleDollarSign} tone="success" />
-        <StatCard label="Pending" value={formatCurrency(outstanding)} icon={HandCoins} tone="error" helper={outstanding > 0 ? 'Still to pay' : 'Fully paid'} />
+        <StatCard label="Total pending" value={formatCurrency(outstanding)} icon={HandCoins} tone="error" helper={outstanding > 0 ? 'Across all purchases' : 'Fully paid'} />
       </Box>
 
       <Box sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap', mb: 2, borderBottom: 1, borderColor: 'divider' }}>
@@ -292,6 +292,7 @@ export default function CompanyDetailPage() {
         title="Record payment"
         subtitle={company?.name}
         due={outstanding}
+        dueLabel="Total pending to company"
         max={outstanding}
         withReference
         note="The payment settles this company's unpaid purchases, oldest first."

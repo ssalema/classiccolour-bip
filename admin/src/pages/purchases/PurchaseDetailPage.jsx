@@ -131,7 +131,7 @@ function ItemsCard({ purchase }) {
           <TotalLine label="Total" strong><Typography variant="kpi" color="primary.main">{formatCurrency(purchase.total)}</Typography></TotalLine>
           <TotalLine label="Paid"><Money value={purchase.paidAmount} /></TotalLine>
           <Divider sx={{ my: 0.75 }} />
-          <TotalLine label="Pending to supplier"><Money value={purchase.balanceDue} tone="due" strong /></TotalLine>
+          <TotalLine label="Pending on this purchase"><Money value={purchase.balanceDue} tone="due" strong /></TotalLine>
         </Box>
       </Box>
     </Card>
@@ -276,6 +276,7 @@ export default function PurchaseDetailPage() {
         title="Record payment"
         subtitle={`${purchase.purchaseNo} · ${purchase.companyName}`}
         due={purchase.balanceDue}
+        dueLabel="Pending on this purchase"
         max={purchase.balanceDue}
         minDate={purchase.date}
         confirmLabel="Record payment"

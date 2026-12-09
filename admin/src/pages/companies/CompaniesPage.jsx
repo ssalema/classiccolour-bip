@@ -80,7 +80,7 @@ export default function CompaniesPage() {
     { key: 'count', label: 'Purchases', align: 'right', render: (c) => formatNumber(c.stats?.purchaseCount) },
     { key: 'total', label: 'Total purchased', align: 'right', render: (c) => <Money value={c.stats?.totalPurchased} strong /> },
     { key: 'paid', label: 'Paid', align: 'right', render: (c) => <Money value={c.stats?.totalPaid} /> },
-    { key: 'due', label: 'Pending', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
+    { key: 'due', label: 'Total pending', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
     { key: 'last', label: 'Last purchase', render: (c) => formatDate(c.lastPurchaseAt), sx: { color: 'text.secondary', whiteSpace: 'nowrap' } },
   ];
 

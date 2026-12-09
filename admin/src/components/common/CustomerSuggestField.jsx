@@ -54,7 +54,7 @@ export function CustomerSuggestField({ kind = 'name', label, value, onChange, on
             </Typography>
           </Box>
           {(o.stats?.outstanding ?? 0) > 0 ? (
-            <Typography variant="caption" color="error.main" sx={{ flexShrink: 0, fontWeight: 600 }}>Pending {formatCurrency(o.stats.outstanding)}</Typography>
+            <Typography variant="caption" color="error.main" sx={{ flexShrink: 0, fontWeight: 600 }}>Total pending {formatCurrency(o.stats.outstanding)}</Typography>
           ) : (o.advanceBalance ?? 0) > 0 ? (
             <Typography variant="caption" color="secondary.main" sx={{ flexShrink: 0, fontWeight: 600 }}>Advance {formatCurrency(o.advanceBalance)}</Typography>
           ) : null}

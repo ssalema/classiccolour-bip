@@ -645,7 +645,7 @@ function Editor({ purchase }) {
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>{formatCurrency(purchase.paidAmount)}</Typography>
                 </Box>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <Typography variant="body2" color="text.secondary">Pending after saving</Typography>
+                  <Typography variant="body2" color="text.secondary">Pending on this purchase after saving</Typography>
                   <Typography variant="body2" sx={{ fontWeight: 600, color: total - purchase.paidAmount > 0 ? 'error.main' : 'inherit' }}>
                     {formatCurrency(Math.max(0, total - purchase.paidAmount))}
                   </Typography>
@@ -686,7 +686,7 @@ function Editor({ purchase }) {
                 )}
                 <Box sx={{ display: 'grid', gap: 0.75, bgcolor: 'surface.muted', borderRadius: radius.md, p: 1.5 }}>
                   <SummaryLine label="Paid now" value={formatCurrency(Math.min(paid, total))} />
-                  <SummaryLine label="Pending" value={formatCurrency(Math.max(0, total - paid))} strong tone={total - paid > 0 ? 'error.main' : 'success.main'} />
+                  <SummaryLine label="Pending on this purchase" value={formatCurrency(Math.max(0, total - paid))} strong tone={total - paid > 0 ? 'error.main' : 'success.main'} />
                 </Box>
               </Box>
             </Card>

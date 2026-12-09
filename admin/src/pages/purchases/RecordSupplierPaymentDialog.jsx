@@ -41,6 +41,7 @@ export function RecordSupplierPaymentDialog({ open, onClose }) {
       title="Record payment"
       subtitle="Money paid to a supplier"
       due={company && outstanding > 0 ? outstanding : undefined}
+      dueLabel="Total pending to company"
       max={company ? outstanding : undefined}
       disabled={!company || outstanding <= 0}
       withReference

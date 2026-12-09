@@ -82,7 +82,7 @@ export default function CustomersPage() {
     { key: 'bills', label: 'Bills', align: 'right', render: (c) => formatNumber(c.stats?.billCount) },
     { key: 'billed', label: 'Total billed', align: 'right', render: (c) => <Money value={c.stats?.totalBilled} strong /> },
     { key: 'paid', label: 'Paid', align: 'right', render: (c) => <Money value={c.stats?.totalPaid} /> },
-    { key: 'due', label: 'Pending', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
+    { key: 'due', label: 'Total pending', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
     { key: 'advance', label: 'Advance', align: 'right', render: (c) => <Money value={c.advanceBalance} tone="credit" /> },
     { key: 'last', label: 'Last bill', render: (c) => formatDate(c.lastBillAt), sx: { color: 'text.secondary', whiteSpace: 'nowrap' } },
   ];
@@ -103,7 +103,7 @@ export default function CustomersPage() {
 
       <StatGrid>
         <StatCard label="Customers" value={formatNumber(summary?.customers)} icon={Users} loading={isLoading} />
-        <StatCard label="Total pending" value={formatCurrency(summary?.outstanding)} icon={HandCoins} tone="error" loading={isLoading} helper="Unpaid on bills" />
+        <StatCard label="Total pending" value={formatCurrency(summary?.outstanding)} icon={HandCoins} tone="error" loading={isLoading} helper="Unpaid bills + opening balances" />
         <StatCard label="Advance held" value={formatCurrency(summary?.advance)} icon={WalletCards} tone="secondary" loading={isLoading} helper="Customer credit with the shop" />
         <StatCard label="Showing" value={formatNumber(meta?.total)} icon={Wallet} tone="info" loading={isLoading} helper={FILTERS.find((f) => f.value === filter)?.label} />
       </StatGrid>

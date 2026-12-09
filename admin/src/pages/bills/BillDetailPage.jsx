@@ -98,8 +98,24 @@ function ItemsCard({ bill }) {
   );
 }
 
-function PaymentSummary({ bill }) {
+/**
+ * Splits the customer's total pending (stats.outstanding) into this bill, their other bills and the
+ * opening balance, so a paid bill never looks like it still owes money. A binned bill is no longer
+ * counted in the customer's total, so it adds nothing here.
+ */
+function customerPendingBreakdown(bill) {
   const account = bill.customerAccount;
+  if (!account) return null;
+  const total = roundMoney(account.stats?.outstanding ?? 0);
+  const thisBill = bill.deletedAt ? 0 : roundMoney(bill.balanceDue ?? 0);
+  const opening = roundMoney(account.openingDue ?? 0);
+  const otherBills = Math.max(0, roundMoney(total - thisBill - opening));
+  return { total, thisBill, opening, otherBills, advance: roundMoney(account.advanceBalance ?? 0) };
+}
+
+function PaymentSummary({ bill }) {
+  const split = customerPendingBreakdown(bill);
+  const deleted = Boolean(bill.deletedAt);
   return (
     <Card sx={{ p: cardPadding }}>
       <SectionHeader title="Payment" action={<PaymentStatusChip status={bill.paymentStatus} />} />
@@ -109,30 +125,23 @@ function PaymentSummary({ bill }) {
         {bill.advanceApplied > 0 && <Row label="Advance applied" value={formatCurrency(bill.advanceApplied)} />}
         <Divider sx={{ my: 0.5 }} />
         <Row
-          label="Pending"
+          label="Pending on this bill"
           value={formatCurrency(bill.balanceDue)}
           strong
           tone={bill.balanceDue > 0 ? 'error.main' : 'success.main'}
         />
       </Stack>
-      {account && (
-        <Box
-          sx={{
-            mt: 2,
-            p: 1.5,
-            borderRadius: radius.md,
-            bgcolor: 'surface.muted',
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr',
-            gap: 1.5,
-          }}
-        >
-          <Field label="Customer advance">
-            <Box component="span" sx={{ color: account.advanceBalance > 0 ? 'secondary.main' : 'text.primary' }}>{formatCurrency(account.advanceBalance)}</Box>
-          </Field>
-          <Field label="Total outstanding">
-            <Box component="span" sx={{ color: account.stats?.outstanding > 0 ? 'error.main' : 'text.primary' }}>{formatCurrency(account.stats?.outstanding)}</Box>
-          </Field>
+      {split && (
+        <Box sx={{ mt: 2, p: 1.5, borderRadius: radius.md, bgcolor: 'surface.muted', display: 'grid', gap: 0.75 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.4 }}>
+            Customer account · all bills
+          </Typography>
+          {!deleted && <Row label="This bill" value={formatCurrency(split.thisBill)} />}
+          <Row label={deleted ? 'Bills' : 'Other bills'} value={formatCurrency(split.otherBills)} />
+          {split.opening > 0 && <Row label="Opening balance" value={formatCurrency(split.opening)} />}
+          <Divider sx={{ my: 0.25 }} />
+          <Row label="Customer total pending" value={formatCurrency(split.total)} strong tone={split.total > 0 ? 'error.main' : 'success.main'} />
+          <Row label="Customer advance" value={formatCurrency(split.advance)} tone={split.advance > 0 ? 'secondary.main' : undefined} />
         </Box>
       )}
     </Card>
@@ -287,6 +296,7 @@ export default function BillDetailPage() {
         title="Record payment"
         subtitle={`${bill.billNo} · ${bill.customerName}`}
         due={bill.balanceDue}
+        dueLabel="Pending on this bill"
         minDate={bill.date}
         toggle={advance > 0 ? { name: 'useAdvance', label: `Use customer's advance first (${formatCurrency(advance)})`, allowZero: true, default: true, dueWhenOn: Math.max(0, roundMoney(bill.balanceDue - advance)) } : undefined}
         note="Anything paid over the balance pending is added to the customer's advance."

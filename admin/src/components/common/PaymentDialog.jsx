@@ -28,6 +28,7 @@ export function PaymentDialog({
   title = 'Record payment',
   subtitle,
   due,
+  dueLabel = 'Amount pending',
   max,
   minDate,
   confirmLabel = 'Record payment',
@@ -117,7 +118,7 @@ export function PaymentDialog({
         {children}
         {due !== undefined && (
           <Box sx={{ display: 'flex', justifyContent: 'space-between', bgcolor: 'surface.muted', borderRadius: radius.md, px: 2, py: 1.25 }}>
-            <Typography variant="body2" color="text.secondary">Amount pending</Typography>
+            <Typography variant="body2" color="text.secondary">{dueLabel}</Typography>
             <Typography variant="subtitle2">{formatCurrency(due)}</Typography>
           </Box>
         )}

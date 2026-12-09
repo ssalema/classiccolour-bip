@@ -401,7 +401,7 @@ export default function LedgersPage() {
 
         <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' }, alignItems: 'start' }}>
           {type === 'outstanding' && (
-            <Segmented ariaLabel="Outstanding of" value={draft.partyType} options={PARTY_TYPES} onChange={(v) => changeDraft({ partyType: v })} />
+            <Segmented ariaLabel="Pending of" value={draft.partyType} options={PARTY_TYPES} onChange={(v) => changeDraft({ partyType: v })} />
           )}
           {draftPartyKind && (
             <PartyPicker key={`${type}-${draftPartyKind}`} kind={draftPartyKind} value={draft.party} known={report?.party} onChange={(id) => changeDraft({ party: id })} />

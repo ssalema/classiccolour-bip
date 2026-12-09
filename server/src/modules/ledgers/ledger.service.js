@@ -203,7 +203,7 @@ function customerMoneyEntry(p, section) {
         ...base,
         type: 'adjustment',
         memo: a,
-        particulars: a >= 0 ? `Advance ${inr(a)} adjusted${against(p) || ' against dues'}` : `Advance ${inr(-a)} returned from ${p.billNo || 'bill'}`,
+        particulars: a >= 0 ? `Advance ${inr(a)} adjusted${against(p) || ' against pending'}` : `Advance ${inr(-a)} returned from ${p.billNo || 'bill'}`,
       });
     case PAYMENT_KIND.ADVANCE_REFUND:
       return entry({ ...base, type: 'refund', debit: a, particulars: 'Advance refunded' });
@@ -223,7 +223,7 @@ function advanceEntry(p, section) {
       return entry({ ...base, type: 'transfer', [a >= 0 ? 'credit' : 'debit']: Math.abs(a), particulars: `Credited to advance${p.billNo ? ` from ${p.billNo}` : ''}` });
     case PAYMENT_KIND.ADVANCE_APPLIED:
       return a >= 0
-        ? entry({ ...base, type: 'adjustment', debit: a, particulars: `Adjusted${against(p) || ' against dues'}` })
+        ? entry({ ...base, type: 'adjustment', debit: a, particulars: `Adjusted${against(p) || ' against pending'}` })
         : entry({ ...base, type: 'returned', credit: -a, particulars: `Returned from ${p.billNo || 'bill'}` });
     case PAYMENT_KIND.ADVANCE_REFUND:
       return entry({ ...base, type: 'refund', debit: a, particulars: 'Advance refunded' });
@@ -326,7 +326,7 @@ async function customerLedger({ partyId, to, opts }) {
     });
     if (c.openingBalance > 0) {
       const at = new Date(Math.min(new Date(c.createdAt).getTime(), earliest.get(key) ?? Infinity));
-      entries.push(entry({ id: `opening:${key}`, section: key, at, order: -1, tie: '', type: 'opening', debit: c.openingBalance, particulars: 'Opening dues brought forward', refKind: 'Customer', refId: key }));
+      entries.push(entry({ id: `opening:${key}`, section: key, at, order: -1, tie: '', type: 'opening', debit: c.openingBalance, particulars: 'Opening balance brought forward', refKind: 'Customer', refId: key }));
     }
   }
   return { entries, sections };

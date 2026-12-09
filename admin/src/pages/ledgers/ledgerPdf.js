@@ -204,7 +204,7 @@ export async function buildLedgerPdf(report, { business, logoUrl, periodLabel, c
     // Totals at a glance.
     const names = report.columns ?? {};
     const boxes = [
-      [outstanding ? 'Opening dues' : 'Opening balance', formatBalance(report.totals.opening, unit, { plain: true })],
+      ['Opening balance', formatBalance(report.totals.opening, unit, { plain: true })],
       [`Total ${(names.debit ?? 'Debit').toLowerCase()}`, formatPlain(report.totals.debit, unit)],
       [`Total ${(names.credit ?? 'Credit').toLowerCase()}`, formatPlain(report.totals.credit, unit)],
       [outstanding ? 'Total pending' : 'Closing balance', formatBalance(report.totals.closing, unit, { plain: true })],
@@ -336,7 +336,7 @@ export async function buildLedgerPdf(report, { business, logoUrl, periodLabel, c
       if (opening) {
         const cells = blankRow();
         if (at('date') >= 0) cells[at('date')] = formatRowDate(report.period?.from);
-        cells[at('particulars')] = outstanding ? 'Opening dues' : 'Opening balance';
+        cells[at('particulars')] = 'Opening balance';
         if (at('balance') >= 0) cells[at('balance')] = formatBalance(section.opening, unit, { plain: true });
         drawRow(cols, cells, { bold: true, fill: BAND });
       }
@@ -385,7 +385,7 @@ export async function buildLedgerPdf(report, { business, logoUrl, periodLabel, c
       : (report.sections[0]?.periods ?? []).map((p) => ({ ...p, name: formatMonth(p.month), subtitle: '' }));
     const spec = [
       { key: 'name', label: multi ? (report.partyKind === 'product' ? 'Product' : 'Account') : 'Month' },
-      { key: 'opening', label: outstanding ? 'Opening dues' : 'Opening', amount: true },
+      { key: 'opening', label: outstanding ? 'Opening balance' : 'Opening', amount: true },
       { key: 'debit', label: names.debit ?? 'Debit', amount: true },
       { key: 'credit', label: names.credit ?? 'Credit', amount: true },
       { key: 'closing', label: outstanding ? 'Pending' : 'Closing', amount: true },

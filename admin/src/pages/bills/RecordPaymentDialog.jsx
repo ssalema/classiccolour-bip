@@ -32,6 +32,7 @@ export function RecordPaymentDialog({ open, onClose }) {
       title="Record payment"
       subtitle="Money received from a customer"
       due={customer && outstanding > 0 ? outstanding : undefined}
+      dueLabel="Customer total pending"
       disabled={!customer}
       toggle={{ name: 'applyToBills', label: 'Settle unpaid bills first (oldest first)', default: true, help: 'Anything left becomes advance' }}
       note={customer && outstanding <= 0 ? 'No bills are pending, so this amount is kept as advance for the next bill.' : undefined}
