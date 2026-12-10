@@ -58,7 +58,7 @@ export function AppLayout() {
             maxWidth: 1480,
             width: '100%',
             mx: 'auto',
-            pt: { xs: 2, sm: 3 },
+            pt: { xs: 2, sm: 2.5 },
             // Landscape phones inset the sides; the home indicator eats the bottom.
             pl: { xs: 'calc(16px + var(--safe-left))', sm: 'calc(24px + var(--safe-left))', lg: 'calc(32px + var(--safe-left))' },
             pr: { xs: 'calc(16px + var(--safe-right))', sm: 'calc(24px + var(--safe-right))', lg: 'calc(32px + var(--safe-right))' },

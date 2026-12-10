@@ -7,12 +7,10 @@
 
 .bl-root {
   --bl-navy: #0f2a47;
-  --bl-navy-tint: #eef2f7;
   --bl-teal: #0e8a87;
   --bl-ink: #16212e;
   --bl-muted: #5a6878;
   --bl-line: #c9d3de;
-  --bl-on-navy: #ffffff;
   font-family: 'Inter Variable', 'Inter', 'Segoe UI', Arial, sans-serif;
   color: var(--bl-ink);
   background: #fff;
@@ -48,24 +46,39 @@
   margin-bottom: 2.5mm;
   border-bottom: 0.7mm solid var(--bl-teal);
 }
+/* Pinned top-right outside the flow, so the stacked numbers don't push the logo down. */
+.bl-head {
+  position: relative;
+}
 .bl-head-contact {
+  position: absolute;
+  top: 0;
+  right: 0;
   text-align: right;
-  font-size: 7.6pt;
+  font-size: 7.8pt;
 }
-/* Each number stays on one line; a long list wraps between numbers. */
+/* "Contact:" once, then one number per line, left-aligned under each other. */
+.bl-head-mob {
+  display: inline-flex;
+  gap: 1.5mm;
+  text-align: left;
+}
+.bl-head-phones {
+  display: flex;
+  flex-direction: column;
+}
 .bl-head-phone {
+  font-weight: 700;
   white-space: nowrap;
-}
-.bl-head-email {
-  display: block;
-  font-size: 7pt;
-  color: var(--bl-muted);
+  letter-spacing: 0.02em;
 }
 .bl-logo {
   display: block;
   margin: 0 auto;
-  max-width: 50mm;
-  max-height: 17mm;
+  /* Fixed height, so the page measures the same before and after the image loads. */
+  height: 24mm;
+  width: auto;
+  max-width: 72mm;
   object-fit: contain;
 }
 .bl-biz {
@@ -110,22 +123,12 @@
 .bl-head-contact {
   grid-column: 3;
 }
-.bl-page-no {
-  grid-column: 1;
-  grid-row: 1;
-  font-size: 7pt;
-  font-weight: 400;
-  letter-spacing: 0;
-  color: var(--bl-muted);
-}
 
 .bl-meta {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 1.2mm 4mm;
-  padding: 2mm 2.5mm;
-  background: var(--bl-navy-tint);
-  border-radius: 1mm;
+  padding: 0.5mm 0;
   margin-bottom: 2.5mm;
 }
 .bl-meta-row {
@@ -155,18 +158,13 @@
   table-layout: fixed;
 }
 .bl-table th {
-  background: var(--bl-navy);
-  color: var(--bl-on-navy);
+  color: var(--bl-navy);
   font-weight: 700;
   font-size: 7.4pt;
   padding: 1.6mm 1.4mm;
   text-align: right;
-}
-.bl-table th:first-child {
-  border-top-left-radius: 1mm;
-}
-.bl-table th:last-child {
-  border-top-right-radius: 1mm;
+  border-top: 0.4mm solid var(--bl-navy);
+  border-bottom: 0.4mm solid var(--bl-navy);
 }
 .bl-table td {
   padding: 1.4mm;
@@ -180,11 +178,6 @@
   white-space: nowrap;
 }
 .bl-table .bl-desc {
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.bl-table .bl-col-shade {
-  width: 18mm;
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -240,9 +233,9 @@
   font-weight: 600;
 }
 .bl-grand {
-  background: var(--bl-navy);
-  color: var(--bl-on-navy);
-  border-radius: 1mm;
+  color: var(--bl-navy);
+  border-top: 0.4mm solid var(--bl-navy);
+  border-bottom: 0.4mm solid var(--bl-navy);
   padding: 1.6mm 1.8mm;
   font-size: 9.5pt;
   font-weight: 800;
@@ -296,7 +289,7 @@
   padding-top: 1mm;
   margin-top: 10mm;
 }
-.bl-continued {
+.bl-page-no {
   text-align: right;
   font-size: 7pt;
   color: var(--bl-muted);

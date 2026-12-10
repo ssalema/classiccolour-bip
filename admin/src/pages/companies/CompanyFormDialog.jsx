@@ -60,14 +60,14 @@ export function CompanyFormDialog({ open, company, onClose, onSaved, gstinRequir
       <Box component="form" noValidate onSubmit={submit}>
         <DialogTitle id="company-form-title" sx={{ pr: 7, pb: 1 }}>{isEdit ? 'Edit company' : 'Add company'}</DialogTitle>
         <DialogCloseButton onClose={onClose} disabled={mutation.isPending} />
-        <DialogContent sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: '1fr', pt: '8px !important', pb: 1 }}>
+        <DialogContent sx={{ display: 'grid', gap: 2, gridTemplateColumns: '1fr', pt: '8px !important', pb: 1 }}>
           {note && <Alert severity="info" variant="outlined">{note}</Alert>}
           {text('name', 'Company name', { autoFocus: !gstinRequired, required: true })}
           {text('gstin', 'GSTIN', {
             autoFocus: gstinRequired,
             required: gstinRequired,
             slotProps: { htmlInput: { maxLength: 15, style: { textTransform: 'uppercase' } } },
-            helperText: gstinRequired ? 'Required for GST purchases' : 'Optional, for your records',
+            helperText: gstinRequired ? 'Required for GST purchases' : undefined,
           })}
         </DialogContent>
         <DialogFooter submit confirmLabel={isEdit ? 'Save changes' : 'Add company'} loading={mutation.isPending} />

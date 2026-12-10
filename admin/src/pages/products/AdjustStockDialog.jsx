@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -13,6 +13,8 @@ import { formatQty } from './format';
 import { radius } from '../../theme/theme';
 import { DialogCloseButton } from '../../components/common/DialogCloseButton';
 import { DialogFooter } from '../../components/common/DialogFooter';
+import { NOTE_MAX, NoteField } from '../../components/common/NoteField';
+import { ProductPicker } from '../../components/common/ProductPicker';
 
 const MODES = [
   { value: 'add', label: 'Add', help: 'Stock found or returned to the shelf' },
@@ -22,14 +24,21 @@ const MODES = [
 
 const roundQty = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
 
-/** Manual stock correction with a required reason; every change is logged as a stock movement. */
+/**
+ * Manual stock correction with a required reason; every change is logged as a stock movement.
+ * Without a `product` (opened from the products list) it asks which product to adjust first.
+ */
 export function AdjustStockDialog({ open, onClose, product }) {
+  const [picked, setPicked] = useState(null);
+  const [pickError, setPickError] = useState('');
+  const target = product ?? picked;
+
   const schema = z
     .object({
       mode: z.enum(['add', 'remove', 'set']),
       // A blank count is an error, never 0 (which would wipe the stock in "set" mode).
       qty: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.coerce.number({ error: 'Enter a quantity' }).int('Whole numbers only').min(0, 'Quantity cannot be negative')),
-      reason: z.string().trim().min(3, 'Enter a reason (at least 3 characters)').max(300),
+      reason: z.string().trim().min(3, 'Enter a reason (at least 3 characters)').max(NOTE_MAX, 'Too long'),
     })
     .refine((v) => v.mode === 'set' || v.qty > 0, { path: ['qty'], message: 'Quantity must be greater than 0' });
 
@@ -44,16 +53,22 @@ export function AdjustStockDialog({ open, onClose, product }) {
     if (!open) return;
     requestId.current = newRequestId();
     reset({ mode: 'add', qty: '', reason: '' });
+    setPicked(null);
+    setPickError('');
   }, [open, reset]);
 
-  const adjust = useApiMutation((body) => productApi.adjustStock(product._id, { ...body, requestId: requestId.current }), { onSuccess: onClose });
+  const adjust = useApiMutation((body) => productApi.adjustStock(target._id, { ...body, requestId: requestId.current }), { onSuccess: onClose });
 
   const mode = watch('mode');
   const qty = roundQty(watch('qty'));
-  const current = product?.stock ?? 0;
+  const current = target?.stock ?? 0;
   const next = mode === 'add' ? roundQty(current + qty) : mode === 'remove' ? roundQty(current - qty) : qty;
 
   const submit = handleSubmit(async (values) => {
+    if (!target) {
+      setPickError('Choose a product');
+      return;
+    }
     try {
       await adjust.mutateAsync(values);
     } catch (error) {
@@ -65,10 +80,23 @@ export function AdjustStockDialog({ open, onClose, product }) {
     <Dialog open={open} onClose={isSubmitting ? undefined : onClose} maxWidth="xs" fullWidth component="form" onSubmit={submit} noValidate>
       <DialogTitle sx={{ pr: 7 }}>
         Adjust stock
-        <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 400 }}>{product?.name}</Typography>
+        {product && <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 400 }}>{product.name}</Typography>}
       </DialogTitle>
       <DialogCloseButton onClose={onClose} disabled={isSubmitting} />
       <DialogContent sx={{ display: 'grid', gap: 2, pt: '8px !important' }}>
+        {!product && (
+          <ProductPicker
+            size="medium"
+            autoFocus
+            value={picked}
+            onChange={(p) => {
+              setPicked(p);
+              if (p) setPickError('');
+            }}
+            error={Boolean(pickError)}
+            helperText={pickError || undefined}
+          />
+        )}
         <Controller
           name="mode"
           control={control}
@@ -86,13 +114,13 @@ export function AdjustStockDialog({ open, onClose, product }) {
         <TextField
           label={mode === 'set' ? 'Counted stock' : 'Quantity'}
           type="number"
-          autoFocus
+          autoFocus={Boolean(product)}
           slotProps={{ htmlInput: { step: 1, min: 0, inputMode: 'numeric' } }}
           {...register('qty')}
           error={Boolean(errors.qty)}
           helperText={errors.qty?.message}
         />
-        <TextField label="Reason" placeholder="e.g. 2 tins damaged in transit" multiline minRows={2} {...register('reason')} error={Boolean(errors.reason)} helperText={errors.reason?.message} />
+        <NoteField label="Reason" placeholder="e.g. 2 tins damaged in transit" field={register('reason')} error={errors.reason} />
         <Box sx={{ display: 'flex', justifyContent: 'space-between', bgcolor: 'surface.muted', borderRadius: radius.md, px: 2, py: 1.25 }}>
           <Typography variant="body2" color="text.secondary">
             {formatQty(current)} → new stock

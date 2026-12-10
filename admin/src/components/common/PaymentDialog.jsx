@@ -14,6 +14,7 @@ import { newRequestId } from '../../utils/requestId';
 import { DialogCloseButton } from './DialogCloseButton';
 import { DialogFooter } from './DialogFooter';
 import { LocalizedDatePicker } from './LocalizedDatePicker';
+import { NOTE_MAX, NoteField } from './NoteField';
 
 /**
  * Records a payment, receipt or refund. `max` caps the amount (omit to allow overpayment).
@@ -53,7 +54,7 @@ export function PaymentDialog({
       .refine((d) => !earliest || !d?.isBefore?.(earliest, 'day'), `Date can't be before ${earliest?.format('DD/MM/YYYY')}`),
     mode: z.enum(PAYMENT_MODES),
     reference: z.string().max(80).optional(),
-    note: z.string().max(300).optional(),
+    note: z.string().max(NOTE_MAX).optional(),
     flag: z.boolean().optional(),
   }).refine((v) => !toggle?.allowZero || v.amount > 0 || v.flag, { path: ['amount'], message: 'Enter the amount received' });
 
@@ -159,7 +160,7 @@ export function PaymentDialog({
           />
         </Box>
         {withReference && <TextField label="Reference (cheque / UTR no.)" {...register('reference')} />}
-        <TextField label="Note" multiline minRows={2} {...register('note')} error={Boolean(errors.note)} helperText={errors.note?.message} />
+        <NoteField label="Note" field={register('note')} error={errors.note} />
         {toggle && (
           <Controller
             name="flag"

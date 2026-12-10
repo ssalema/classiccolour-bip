@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { useSnackbar } from 'notistack';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Avatar, Box, Button, Chip, MenuItem, TextField, Tooltip, Typography } from '@mui/material';
-import { AlertTriangle, Boxes, IndianRupee, Package, PackageX, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { AlertTriangle, Boxes, IndianRupee, Package, PackageX, Pencil, Plus, RotateCcw, SlidersHorizontal, Trash2, Upload } from 'lucide-react';
 import { productApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
@@ -26,6 +26,8 @@ import { thumbnailUrl } from '../../utils/cloudinary';
 import { radius } from '../../theme/theme';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { ProductFormDialog } from './ProductFormDialog';
+import { AdjustStockDialog } from './AdjustStockDialog';
+import { BulkUploadDialog } from './bulk/BulkUploadDialog';
 
 const STOCK_FILTERS = [
   { value: 'all', label: 'All stock' },
@@ -80,6 +82,9 @@ export default function ProductsPage() {
   const [editing, setEditing] = useState(null);
   const [editOpen, setEditOpen] = useState(false);
   const canManage = can(P.PRODUCTS_MANAGE);
+  const canAdjust = can(P.STOCK_ADJUST);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
 
   // Clicking the status chip flips the product between Active and Inactive.
   const toggleStatus = useApiMutation((p) => productApi.update(p._id, { isActive: !p.isActive }), {
@@ -197,8 +202,18 @@ export default function ProductsPage() {
       <PageHeader
         title="Products & Stock"
         subtitle="Paints, putty and tools with live stock, prices and low-stock alerts."
-        actions={can(P.PRODUCTS_MANAGE) && (
-          <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => setFormOpen(true)}>Add product</Button>
+        actions={(canManage || canAdjust) && (
+          <>
+            {canManage && (
+              <Button variant="outlined" startIcon={<Upload size={18} />} onClick={() => setBulkOpen(true)}>Bulk upload</Button>
+            )}
+            {canManage && (
+              <Button variant="contained" startIcon={<Plus size={18} />} onClick={() => setFormOpen(true)}>Add product</Button>
+            )}
+            {canAdjust && (
+              <Button variant="outlined" startIcon={<SlidersHorizontal size={18} />} onClick={() => setAdjustOpen(true)}>Adjust stock</Button>
+            )}
+          </>
         )}
       />
 
@@ -223,7 +238,7 @@ export default function ProductsPage() {
         skeletonRows={8}
         toolbar={
           <ListToolbar>
-            <SearchField value={params.search} onSearch={params.setSearch} placeholder="Search products" sx={{ maxWidth: { md: 380 } }} />
+            <SearchField value={params.search} onSearch={params.setSearch} placeholder="Search products" sx={{ maxWidth: { md: 350 } }} />
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
               <TextField select size="small" label="Stock" value={stock} onChange={(e) => params.setFilter({ stock: e.target.value === 'all' ? '' : e.target.value })} sx={{ minWidth: 150, flex: 1 }}>
                 {STOCK_FILTERS.map((f) => <MenuItem key={f.value} value={f.value}>{f.label}</MenuItem>)}
@@ -254,6 +269,8 @@ export default function ProductsPage() {
         onConfirm={() => remove.mutate(deleting)}
         onClose={() => setDeleting(null)}
       />
+      <AdjustStockDialog open={adjustOpen} onClose={() => setAdjustOpen(false)} />
+      {canManage && <BulkUploadDialog open={bulkOpen} onClose={() => setBulkOpen(false)} />}
       {editing && <ProductFormDialog open={editOpen} onClose={() => setEditOpen(false)} product={editing} />}
     </>
   );

@@ -79,7 +79,7 @@ export default function CompaniesPage() {
     { key: 'name', label: 'Company', render: (c) => <NameCell c={c} /> },
     { key: 'count', label: 'Purchases', align: 'right', render: (c) => formatNumber(c.stats?.purchaseCount) },
     { key: 'total', label: 'Total purchased', align: 'right', render: (c) => <Money value={c.stats?.totalPurchased} strong /> },
-    { key: 'paid', label: 'Paid', align: 'right', render: (c) => <Money value={c.stats?.totalPaid} /> },
+    { key: 'paid', label: 'Total paid', align: 'right', render: (c) => <Money value={c.stats?.totalPaid} /> },
     { key: 'due', label: 'Total pending', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
     { key: 'last', label: 'Last purchase', render: (c) => formatDate(c.lastPurchaseAt), sx: { color: 'text.secondary', whiteSpace: 'nowrap' } },
   ];
@@ -112,7 +112,7 @@ export default function CompaniesPage() {
         minWidth={820}
         toolbar={
           <ListToolbar>
-            <SearchField value={list.search} onSearch={list.setSearch} placeholder="Search company" sx={{ maxWidth: { md: 380 } }} />
+            <SearchField value={list.search} onSearch={list.setSearch} placeholder="Search company" sx={{ maxWidth: { md: 350 } }} />
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
               <TextField select size="small" label="Show" value={filter} onChange={(e) => setFilter(e.target.value)} sx={{ minWidth: 170, flex: 1 }}>
                 {FILTERS.map((f) => <MenuItem key={f.value} value={f.value}>{f.label}</MenuItem>)}

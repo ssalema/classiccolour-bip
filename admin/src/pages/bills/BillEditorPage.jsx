@@ -63,6 +63,7 @@ const itemSchema = z
   });
 
 const MAX_ITEMS = 100;
+const SITE_ADDRESS_MAX = 300;
 
 /** Pad the item rows up to the default count, so new rows are ready to type into. */
 const padItems = (items) => [...items, ...Array.from({ length: Math.max(0, DEFAULT_ITEM_ROWS - items.length) }, emptyItem)];
@@ -78,7 +79,7 @@ const buildSchema = (isEdit) =>
       date: z.any().refine((d) => isEdit || (d && d.isValid?.()), 'Enter the bill date'),
       phone: isEdit ? z.string().optional() : z.string().trim().regex(CONTACT_PATTERN, 'Enter a valid 10-digit contact number'),
       name: z.string().trim().min(1, 'Enter the customer name').max(120),
-      siteAddress: z.string().trim().max(300),
+      siteAddress: z.string().trim().max(SITE_ADDRESS_MAX),
       deliveryName: z.string().trim().max(80),
       deliveryPhone: z.string().trim().refine((v) => v === '' || CONTACT_PATTERN.test(v), 'Enter a valid 10-digit contact number'),
       // Untouched rows are skipped, not errors: the editor starts with a few empty rows.
@@ -437,6 +438,7 @@ export default function BillEditorPage() {
     control, register, handleSubmit, reset, setValue, setError, getValues,
     formState: { errors, isDirty },
   } = useForm({ resolver: zodResolver(schema), defaultValues: blankForm(presetPhone), mode: 'onSubmit', reValidateMode: 'onChange' });
+  const siteAddressField = register('siteAddress');
 
   // ---- edit: load the bill
   const billQuery = useQuery({
@@ -632,12 +634,14 @@ export default function BillEditorPage() {
     return <PageError title="Edit bill" breadcrumbs={crumbs} error={billQuery.error} onRetry={billQuery.refetch} backTo={ROUTES.BILLS} backLabel="Back to bills" />;
   }
   if (isEdit && !bill) return <EditorPageSkeleton />;
-  if (isEdit && bill.deletedAt) {
+  if (isEdit && (bill.deletedAt || bill.retainedAt)) {
     return (
       <>
         <PageHeader title={`Edit ${bill.billNo}`} breadcrumbs={crumbs} />
         <Alert severity="warning" action={<Button component={RouterLink} to={ROUTES.billDetail(id)} color="inherit">Open bill</Button>}>
-          This bill is in the recycle bin. Restore it before making changes.
+          {bill.deletedAt || bill.inBin
+            ? 'This bill is in the recycle bin. Restore it before making changes.'
+            : 'This bill was retained as a completed sale and is no longer in the recycle bin, so it can no longer be changed.'}
         </Alert>
       </>
     );
@@ -679,11 +683,11 @@ export default function BillEditorPage() {
                 size="small"
                 value={isEdit ? bill.billNo : numberQuery.data?.billNo ?? ''}
                 placeholder={numberQuery.isFetching ? 'Loading…' : ''}
-                helperText={isEdit ? ' ' : 'Assigned when the bill is saved'}
+                helperText={isEdit ? undefined : 'Assigned when the bill is saved'}
                 slotProps={{ input: { readOnly: true }, inputLabel: { shrink: true } }}
               />
               {isEdit ? (
-                <TextField label="Date" size="small" value={appTime(bill.date).format('DD/MM/YYYY')} helperText=" " slotProps={{ input: { readOnly: true } }} />
+                <TextField label="Date" size="small" value={appTime(bill.date).format('DD/MM/YYYY')} slotProps={{ input: { readOnly: true } }} />
               ) : (
                 <Controller
                   name="date"
@@ -702,7 +706,7 @@ export default function BillEditorPage() {
 
               {isEdit ? (
                 <>
-                  <TextField label="Customer name" size="small" {...register('name')} error={Boolean(errors.name)} helperText={errors.name?.message ?? ' '} />
+                  <TextField label="Customer name" size="small" {...register('name')} error={Boolean(errors.name)} helperText={errors.name?.message} />
                   <TextField label="Customer contact number" size="small" value={bill.customerPhone ?? ''} slotProps={{ input: { readOnly: true } }} />
                 </>
               ) : (
@@ -720,7 +724,6 @@ export default function BillEditorPage() {
                         inputRef={field.ref}
                         onPick={pickCustomer}
                         error={errors.name}
-                        helperText=" "
                       />
                     )}
                   />
@@ -738,7 +741,7 @@ export default function BillEditorPage() {
                         inputRef={field.ref}
                         onPick={pickCustomer}
                         error={errors.phone}
-                        helperText={validPhone && lookup.isSuccess ? (lookup.data ? 'Returning customer' : 'New customer: they will be added when you save') : ' '}
+                        helperText={validPhone && lookup.isSuccess ? (lookup.data ? 'Returning customer' : 'New customer: they will be added when you save') : undefined}
                         endAdornment={validPhone && lookup.isFetching ? <CircularProgress size={16} /> : null}
                       />
                     )}
@@ -751,8 +754,19 @@ export default function BillEditorPage() {
                 placeholder="Where the goods will be used"
                 size="small"
                 multiline
-                maxRows={3}
-                {...register('siteAddress')}
+                rows={2}
+                {...siteAddressField}
+                onKeyDown={(e) => {
+                  // Two lines at most: a second line break is ignored.
+                  if (e.key === 'Enter' && e.currentTarget.value.includes('\n')) e.preventDefault();
+                }}
+                onChange={(e) => {
+                  // Pasted text keeps its first line break only.
+                  const [first, ...rest] = e.target.value.split('\n');
+                  if (rest.length > 1) e.target.value = `${first}\n${rest.join(' ')}`.slice(0, SITE_ADDRESS_MAX);
+                  return siteAddressField.onChange(e);
+                }}
+                slotProps={{ htmlInput: { maxLength: SITE_ADDRESS_MAX } }}
                 error={Boolean(errors.siteAddress)}
                 helperText={errors.siteAddress?.message}
                 sx={{ gridColumn: { sm: '1 / -1' } }}
@@ -776,7 +790,7 @@ export default function BillEditorPage() {
             <TextField
               fullWidth
               multiline
-              minRows={2}
+              rows={3}
               placeholder="Printed on the bill (optional)"
               {...register('notes')}
               error={Boolean(errors.notes)}

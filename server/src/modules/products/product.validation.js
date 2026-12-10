@@ -64,5 +64,23 @@ export const adjustStockSchema = z
   })
   .refine((v) => v.mode === 'set' || v.qty > 0, { path: ['qty'], message: 'Quantity must be greater than 0' });
 
-export const historyQuery = z.object({ page: paginationQuery.page, limit: paginationQuery.limit });
+/** Most rows one sheet may add; larger catalogues are uploaded in parts. */
+export const MAX_BULK_PRODUCTS = 1000;
+
+const bulkLimit = (what) => `Up to ${MAX_BULK_PRODUCTS} products can be ${what} at once`;
+
+// Checks sheet names against the catalogue before anything is saved.
+export const bulkPreviewSchema = z.object({
+  names: z.array(z.string().trim().min(1).max(150)).min(1, 'Nothing to check').max(MAX_BULK_PRODUCTS, bulkLimit('checked')),
+});
+
+// One sheet row: name, opening stock (qty) and selling price (rate).
+export const bulkCreateSchema = z.object({
+  items: z
+    .array(z.object({ name: requiredString('Product name', 150), qty: openingStock.default(0), rate: money('Rate').default(0) }))
+    .min(1, 'Nothing to add')
+    .max(MAX_BULK_PRODUCTS, bulkLimit('added')),
+});
+
+export const historyQuery =z.object({ page: paginationQuery.page, limit: paginationQuery.limit });
 

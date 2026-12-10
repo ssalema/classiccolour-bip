@@ -67,9 +67,11 @@ export const formatTimeRemaining = (value) => {
 
 export const roundMoney = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 
+// Symbols are skipped: "Hardware & Tools Traders" → "HT", "(India) Paints" → "IP".
 export const initials = (name = '') =>
   name
     .split(/\s+/)
+    .map((w) => w.replace(/^[^\p{L}\p{N}]+/u, ''))
     .filter(Boolean)
     .slice(0, 2)
     .map((w) => w[0]?.toUpperCase())

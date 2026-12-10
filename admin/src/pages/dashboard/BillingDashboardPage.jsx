@@ -84,7 +84,7 @@ export default function BillingDashboardPage() {
   const kpis = [
     // Today only shows while today falls inside the selected period.
     ...(todayInPeriod
-      ? [{ label: "Today's sales", value: formatCurrency(d?.today.sales), helper: `${formatCurrency(d?.today.collected)} collected · ${formatNumber(d?.today.bills)} bills`, icon: Receipt }]
+      ? [{ label: "Today's sales", value: formatCurrency(d?.today.sales), helper: `${formatCurrency(d?.today.collected)} collected · ${formatNumber(d?.today.bills)} ${d?.today.bills === 1 ? 'bill' : 'bills'}`, icon: Receipt }]
       : []),
     { label: salesLabel(period), value: formatCurrency(d?.period.sales), helper: label, icon: TrendingUp },
     { label: 'Amount Paid', value: formatCurrency(d?.period.paid), helper: `${formatNumber(d?.status.paid.count)} bills fully paid`, icon: Wallet, tone: 'success' },
@@ -169,7 +169,7 @@ export default function BillingDashboardPage() {
             years.length ? (
               <BarChart title="Yearly sales" points={years} height={240} series={[{ key: 'sales', label: 'Sales', color: 'chart.bar' }, { key: 'collected', label: 'Paid', color: 'chart.bar2' }]} />
             ) : (
-              <Typography variant="body2" color="text.secondary" sx={{ py: 6, textAlign: 'center' }}>No bills yet</Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>No bills yet</Typography>
             )
           }
           rows={years}

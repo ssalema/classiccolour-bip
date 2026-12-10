@@ -98,7 +98,7 @@ const ItemRow = memo(function ItemRow({ index, control, setValue, errors, canRem
   };
 
   const qtyHelper = rowErrors.qty?.message
-    ?? (overStock ? `Only ${formatNumber(available)} in stock` : available !== undefined ? `${formatNumber(available)} in stock` : ' ');
+    ?? (overStock ? `Only ${formatNumber(available)} in stock` : available !== undefined ? `${formatNumber(available)} in stock` : undefined);
 
   return (
     <Box
@@ -138,7 +138,7 @@ const ItemRow = memo(function ItemRow({ index, control, setValue, errors, canRem
           onChange={pickProduct}
           onInputChange={typeDescription}
           error={Boolean(rowErrors.description)}
-          helperText={rowErrors.description?.message ?? (row.product ? '' : row.description ? 'Free text: stock is not changed' : ' ')}
+          helperText={rowErrors.description?.message ?? (!row.product && row.description ? 'Free text: stock is not changed' : undefined)}
           // No label at any size here, so no outline gap either.
           sx={{ '& .MuiInputLabel-root': { display: 'none' }, '& .MuiOutlinedInput-notchedOutline legend': { maxWidth: '0.01px' } }}
         />
@@ -292,7 +292,7 @@ export function BillItemsEditor({ control, setValue, errors }) {
         />
       ))}
       {listError && <Typography variant="caption" color="error" sx={{ mt: 1 }}>{listError}</Typography>}
-      <Box sx={{ mt: 1.5 }}>
+      <Box sx={{ mt: 1.25 }}>
         <Button variant="outlined" startIcon={<Plus size={18} />} onClick={addRow} disabled={fields.length >= MAX_ROWS} sx={{ width: { xs: '100%', sm: 'auto' } }}>
           Add item
         </Button>

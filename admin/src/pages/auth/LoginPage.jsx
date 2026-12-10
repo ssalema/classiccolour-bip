@@ -167,7 +167,7 @@ export default function LoginPage() {
             {tagline}
           </Typography>
           <Typography sx={{ color: onBrand.textMuted, mb: 5 }}>
-            Billing, purchases and stock for the shop, in one place.
+            Billing, Purchases and Inventory for the shop, in one place.
           </Typography>
           <FeatureCarousel />
         </Box>
@@ -217,7 +217,7 @@ export default function LoginPage() {
               Welcome back
             </Typography>
             <Typography color="text.secondary" sx={{ mb: 4 }}>
-              Sign in to continue to {name}.
+              Sign in to continue to {name} - ERP
             </Typography>
 
             {formError && (

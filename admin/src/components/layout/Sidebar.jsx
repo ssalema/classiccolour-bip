@@ -106,7 +106,7 @@ export function Sidebar({ onNavigate }) {
 
       <Box sx={{ px: 3, py: 2, borderTop: 1, borderColor: onBrand.divider }}>
         <Typography variant="caption" sx={{ color: onBrand.textSubtle, display: 'block', lineHeight: 1.4 }}>
-          {siteName || 'Classic Colour'} - Billing, Purchase & Inventory
+          {siteName || 'Classic Colour'} - Billing, Purchases and Inventory
         </Typography>
       </Box>
     </Box>

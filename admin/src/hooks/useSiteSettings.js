@@ -87,7 +87,10 @@ const setMeta = (selector, attr, key, content) => {
 /** Read by the inline script in index.html to title the tab before settings load. */
 const SITE_NAME_CACHE_KEY = 'cc.siteName';
 
-const appTitle = (siteName) => siteName || DEFAULT_SITE_NAME;
+const appName = (siteName) => siteName || DEFAULT_SITE_NAME;
+
+/** Browser tab title: the business name with an "ERP" suffix. */
+const tabTitle = (siteName) => `${appName(siteName)} - ERP`;
 
 /** Swaps in a data: manifest with the business name; URLs are absolute since it has no base URL. */
 const setManifest = (name) => {
@@ -134,7 +137,7 @@ export function useDocumentBranding() {
   useEffect(() => {
     // Keep index.html's title (cached name or "Classic Colour") until settings load.
     if (siteName) {
-      const title = appTitle(siteName);
+      const title = tabTitle(siteName);
       document.title = title;
       try {
         localStorage.setItem(SITE_NAME_CACHE_KEY, siteName);

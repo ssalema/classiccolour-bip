@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -8,7 +8,7 @@ import {
   Avatar, Box, Button, Card, Chip, Dialog, DialogContent, DialogTitle, FormControlLabel, IconButton, InputAdornment,
   Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { Circle, CircleCheck, Eye, EyeOff, KeyRound, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
+import { Circle, CircleCheck, CircleX, Eye, EyeOff, KeyRound, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
 import { userApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { useAuth } from '../../context/AuthContext';
@@ -16,6 +16,7 @@ import { applyServerErrors, getErrorMessage } from '../../utils/errors';
 import { formatDate, formatDateTime, formatRelativeTime, initials } from '../../utils/format';
 import { avatarSize, cardPadding } from '../../theme/theme';
 import { thumbnailUrl } from '../../utils/cloudinary';
+import { weaknessOf } from '../../utils/weakPassword';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { ActionIconButton, RowActions } from '../../components/common/ActionIconButton';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
@@ -33,60 +34,84 @@ const email = z
   .pipe(z.email('Enter a valid email address'));
 const fullName = z.string().trim().min(1, 'User name is required').max(80, 'Name is too long');
 // Mirrors the server rule (server/src/modules/auth/auth.validation.js).
-const WEAK_FRAGMENTS = [
-  'password', 'passw0rd', 'qwerty', 'asdfgh', 'zxcvbn', '123456', '654321', 'abcdef', 'abc123',
-  'admin', 'welcome', 'letmein', 'iloveyou', 'monkey', 'dragon', 'india', 'classic', 'colour', 'color',
-];
-const isUncommon = (v) => !WEAK_FRAGMENTS.some((w) => v.toLowerCase().includes(w));
-const hasVariety = (v) => new Set(v.toLowerCase()).size >= 5;
 const password = z
   .string()
-  .min(10, 'At least 10 characters')
+  .min(8, 'At least 8 characters')
   .max(72, 'At most 72 characters')
-  .regex(/[A-Za-z]/, 'Must contain a letter')
+  .regex(/[a-z]/, 'Must contain a lowercase letter')
+  .regex(/[A-Z]/, 'Must contain an uppercase letter')
   .regex(/\d/, 'Must contain a number')
-  .refine(hasVariety, 'Repeats too few characters')
-  .refine(isUncommon, 'Too common or easy to guess');
+  .superRefine((v, ctx) => {
+    const weak = weaknessOf(v);
+    if (weak) ctx.addIssue({ code: 'custom', message: weak.message });
+  });
+
+/** Adds the "contains the name or email" check, which needs the account's own details. */
+const notPersonal = (accountOf) => (d, ctx) => {
+  const weak = weaknessOf(d.password, accountOf(d));
+  if (weak) ctx.addIssue({ code: 'custom', path: ['password'], message: weak.message });
+};
 
 const createSchema = z
   .object({ email, fullName, password, confirmPassword: z.string().min(1, 'Please confirm the password') })
-  .refine((d) => d.password === d.confirmPassword, { path: ['confirmPassword'], message: 'Passwords do not match' });
+  .refine((d) => d.password === d.confirmPassword, { path: ['confirmPassword'], message: 'Passwords do not match' })
+  .superRefine(notPersonal((d) => ({ email: d.email, name: d.fullName })));
 const editSchema = z.object({ email, fullName, isActive: z.boolean() });
 
 /** What a person signs in with; older accounts without an email still use their username. */
 const loginIdOf = (u) => u?.email || u?.username || '';
-const resetSchema = z
-  .object({
-    currentPassword: z.string().min(1, 'Enter your current password'),
-    password,
-    confirmPassword: z.string().min(1, 'Please confirm the password'),
-  })
-  .refine((d) => d.password === d.confirmPassword, { path: ['confirmPassword'], message: 'Passwords do not match' });
+/** The account is whoever's password is being reset, so its name and email are ruled out too. */
+const resetSchemaFor = (user) =>
+  z
+    .object({
+      currentPassword: z.string().min(1, 'Enter your current password'),
+      password,
+      confirmPassword: z.string().min(1, 'Please confirm the password'),
+    })
+    .refine((d) => d.password === d.confirmPassword, { path: ['confirmPassword'], message: 'Passwords do not match' })
+    .superRefine(notPersonal(() => ({ email: user?.email, name: user?.fullName })));
 
 const PASSWORD_RULES = [
-  { label: 'At least 10 characters', test: (v) => v.length >= 10 },
-  { label: 'Contains a letter', test: (v) => /[A-Za-z]/.test(v) },
-  { label: 'Contains a number', test: (v) => /\d/.test(v) },
-  { label: 'Not a common password or the shop name', test: (v) => v.length > 0 && isUncommon(v) && hasVariety(v) },
+  { label: 'At least 8 characters', test: (v) => v.length >= 8 },
+  { label: 'At least one lowercase letter', test: (v) => /[a-z]/.test(v) },
+  { label: 'At least one uppercase letter', test: (v) => /[A-Z]/.test(v) },
+  { label: 'At least one number', test: (v) => /\d/.test(v) },
 ];
 
-/** Live checklist of the password rules; each turns green once the typed value meets it. */
-function PasswordRules({ value = '' }) {
+function RuleItem({ ok, failed, children }) {
+  return (
+    <Box
+      component="li"
+      sx={{ display: 'flex', alignItems: 'center', gap: 1, typography: 'body2', color: ok ? 'success.main' : failed ? 'error.main' : 'text.secondary' }}
+    >
+      {ok ? <CircleCheck size={16} /> : failed ? <CircleX size={16} /> : <Circle size={16} />}
+      {children}
+    </Box>
+  );
+}
+
+/**
+ * Live checklist of the password rules; each turns green once the typed value meets it. The last row
+ * turns red with the reason when the password is guessable, and green only once it is long enough to judge.
+ * `account` is the email and name the password must not contain.
+ */
+function PasswordRules({ value = '', account }) {
+  const weak = weaknessOf(value, account);
   return (
     <Box
       component="ul"
       aria-label="Password requirements"
-      sx={{ listStyle: 'none', p: 0, m: 0, display: 'flex', flexWrap: 'wrap', columnGap: 2.5, rowGap: 0.5 }}
+      aria-live="polite"
+      sx={{ gridColumn: '1 / -1', listStyle: 'none', p: 0, m: 0, display: 'flex', flexWrap: 'wrap', columnGap: 2.5, rowGap: 0.5 }}
     >
-      {PASSWORD_RULES.map((rule) => {
-        const ok = rule.test(value);
-        return (
-          <Box component="li" key={rule.label} sx={{ display: 'flex', alignItems: 'center', gap: 1, color: ok ? 'success.main' : 'text.secondary', typography: 'body2' }}>
-            {ok ? <CircleCheck size={16} /> : <Circle size={16} />}
-            {rule.label}
-          </Box>
-        );
-      })}
+      {PASSWORD_RULES.map((rule) => (
+        <RuleItem key={rule.label} ok={rule.test(value)}>
+          {rule.label}
+        </RuleItem>
+      ))}
+      <RuleItem ok={!weak && value.length >= 8} failed={Boolean(weak)}>
+        {weak ? weak.short : 'Not easy to guess'}
+      </RuleItem>
     </Box>
   );
 }
@@ -164,6 +189,8 @@ function UserFormDialog({ open, user, isSelf, onClose }) {
   useEffect(() => () => revokeAvatarPreview(pendingRef.current), []);
 
   const fullNameValue = useWatch({ control, name: 'fullName' });
+  const emailValue = useWatch({ control, name: 'email' });
+  const passwordValue = useWatch({ control, name: 'password' }) ?? '';
   const photo = user?.avatar?.url;
 
   const mutation = useUserMutation(
@@ -249,8 +276,9 @@ function UserFormDialog({ open, user, isSelf, onClose }) {
           <>
             <PasswordInput label="Password" registration={register('password')} error={errors.password} />
             <PasswordInput label="Confirm password" registration={register('confirmPassword')} error={errors.confirmPassword} />
+            <PasswordRules value={passwordValue} account={{ email: emailValue, name: fullNameValue }} />
             <Typography variant="caption" color="text.secondary" sx={{ gridColumn: '1 / -1' }}>
-              At least 10 characters with a letter and a number, not a common password. Share it privately; it can be changed later with Reset password.
+              Share it privately; it can be changed later with Reset password.
             </Typography>
           </>
         )}
@@ -262,6 +290,7 @@ function UserFormDialog({ open, user, isSelf, onClose }) {
 
 function ResetPasswordDialog({ user, isSelf, onClose }) {
   const { applySession } = useAuth();
+  const resetSchema = useMemo(() => resetSchemaFor(user), [user]);
   const { register, control, handleSubmit, reset, setError, formState: { errors } } = useForm({
     resolver: zodResolver(resetSchema),
     defaultValues: { currentPassword: '', password: '', confirmPassword: '' },
@@ -288,7 +317,7 @@ function ResetPasswordDialog({ user, isSelf, onClose }) {
           {isSelf ? (
             <>Sets a new password for your account. You stay signed in here; other devices are signed out.</>
           ) : (
-            <>Sets a new password for <b>{loginIdOf(user)}</b> and signs them out on every device.</>
+            <>Sets a new password for <b>{user?.fullName || loginIdOf(user)}</b> and signs them out on every device.</>
           )}
         </Typography>
         <PasswordInput
@@ -299,7 +328,7 @@ function ResetPasswordDialog({ user, isSelf, onClose }) {
         />
         <PasswordInput label="New password" registration={register('password')} error={errors.password} />
         <PasswordInput label="Confirm password" registration={register('confirmPassword')} error={errors.confirmPassword} />
-        <PasswordRules value={newPassword} />
+        <PasswordRules value={newPassword} account={{ email: user?.email, name: user?.fullName }} />
       </DialogContent>
       <DialogFooter submit confirmLabel="Reset password" loading={mutation.isPending} />
     </Dialog>
@@ -322,10 +351,11 @@ export function UsersSettings() {
 
   return (
     <Card>
-      <Box sx={{ p: cardPadding, pb: 0 }}>
+      <Box sx={{ p: cardPadding, pb: 0.5 }}>
         <SectionHeader
           title="Users"
           subtitle="Everyone who can sign in. Every active user has full access."
+          sx={{ mb: 0, alignItems: 'center' }}
           action={
             <Button variant="contained" startIcon={<UserPlus size={18} />} onClick={() => setForm({ user: null })}>
               Add user
@@ -339,8 +369,8 @@ export function UsersSettings() {
             <TableRow>
               <TableCell>User name</TableCell>
               <TableCell>Email</TableCell>
-              <TableCell>Status</TableCell>
               <TableCell>Registered</TableCell>
+              <TableCell>Status</TableCell>
               <TableCell align="right">Actions</TableCell>
             </TableRow>
           </TableHead>
@@ -386,9 +416,6 @@ export function UsersSettings() {
                         </Tooltip>
                       )}
                     </TableCell>
-                    <TableCell>
-                      <Chip size="small" label={u.isActive ? 'Active' : 'Inactive'} color={u.isActive ? 'success' : 'default'} variant={u.isActive ? 'filled' : 'outlined'} />
-                    </TableCell>
                     <TableCell sx={{ whiteSpace: 'nowrap' }}>
                       <Tooltip title={`Registered ${formatDateTime(u.createdAt)}`} placement="top-start">
                         <Typography variant="body2" sx={{ fontWeight: 500 }}>{formatDate(u.createdAt)}</Typography>
@@ -403,6 +430,9 @@ export function UsersSettings() {
                           </Tooltip>
                         );
                       })()}
+                    </TableCell>
+                    <TableCell>
+                      <Chip size="small" label={u.isActive ? 'Active' : 'Inactive'} color={u.isActive ? 'success' : 'default'} variant={u.isActive ? 'filled' : 'outlined'} />
                     </TableCell>
                     <TableCell align="right">
                       <RowActions>

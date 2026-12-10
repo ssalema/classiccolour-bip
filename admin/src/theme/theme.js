@@ -37,7 +37,7 @@ export const avatarSize = {
 export const iconStroke = { badge: 1.75, hero: 1.5 };
 
 /** Card inner padding (content cards, toolbars above tables). */
-export const cardPadding = { xs: 2, sm: 2.5 };
+export const cardPadding = { xs: 1.75, sm: 2 };
 
 /** Foregrounds and fills on the dark brand surfaces (sidebar, login panel). */
 export const onBrand = {
@@ -182,6 +182,11 @@ export const theme = createTheme({
           '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: alpha(brand.main, 0.5) },
         }),
         notchedOutline: ({ theme: t }) => ({ borderColor: t.palette.divider }),
+        // Fixed-height text boxes (notes, address, reason) still scroll, but without a scrollbar.
+        inputMultiline: {
+          scrollbarWidth: 'none',
+          '&::-webkit-scrollbar': { display: 'none' },
+        },
       },
     },
     MuiTextField: { defaultProps: { size: 'small', fullWidth: true } },
@@ -241,10 +246,14 @@ export const theme = createTheme({
       },
     },
     MuiDialogTitle: {
-      styleOverrides: { root: { fontWeight: 700, fontSize: 18 } },
+      // Compact dialogs: no dead space under the title, after the last field or below the footer.
+      styleOverrides: { root: { fontWeight: 700, fontSize: 18, paddingTop: 16, paddingBottom: 8 } },
+    },
+    MuiDialogContent: {
+      styleOverrides: { root: { paddingBottom: 8 } },
     },
     MuiDialogActions: {
-      styleOverrides: { root: { paddingInline: 24, paddingBottom: 20 } },
+      styleOverrides: { root: { paddingInline: 24, paddingTop: 8, paddingBottom: 16 } },
     },
     MuiChip: {
       styleOverrides: { root: { fontWeight: 600, borderRadius: radius.sm } },

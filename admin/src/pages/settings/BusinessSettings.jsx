@@ -73,7 +73,7 @@ export function BusinessSettings({ settings }) {
     <Box component="form" noValidate onSubmit={handleSubmit((v) => save.mutate(toBody(v, dirtyFields, settings)))}>
       <Card sx={{ p: cardPadding }}>
         <SectionHeader title="Business information" subtitle="Printed on the top of every bill and shown on the login page." />
-        <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
+        <Box sx={{ display: 'grid', columnGap: 2.5, rowGap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
           <TextField label="Business name" required error={Boolean(errors.siteName)} helperText={errors.siteName?.message} {...register('siteName')} />
           <TextField label="Dealer in" placeholder="Paints · Hardware · Colour Solutions" error={Boolean(errors.tagline)} helperText={errors.tagline?.message} {...register('tagline')} />
           <Box sx={{ gridColumn: { md: '1 / -1' } }}>
@@ -113,14 +113,14 @@ export function BusinessSettings({ settings }) {
             label="GSTIN"
             placeholder="27AAAAA0000A1Z5"
             error={Boolean(errors.gstin)}
-            helperText={errors.gstin?.message ?? 'Shown on bills. GST is added only on bills where it is switched on.'}
+            helperText={errors.gstin?.message}
             slotProps={{ htmlInput: { style: { textTransform: 'uppercase' }, maxLength: 15 } }}
             {...register('gstin')}
           />
           <TextField
             label="Address"
             multiline
-            minRows={3}
+            rows={2}
             sx={{ gridColumn: { md: '1 / -1' } }}
             error={Boolean(errors.address)}
             helperText={errors.address?.message}

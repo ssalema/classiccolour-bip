@@ -3,7 +3,7 @@ import { Link as RouterLink, useNavigate } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Box, Button, Checkbox, Stack, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import { ArchiveRestore, ArrowLeft, Trash2 } from 'lucide-react';
+import { History as RestoreIcon, ArrowLeft, Trash2 } from 'lucide-react';
 import { billApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { useApiMutation } from '../../hooks/useApiMutation';
@@ -35,8 +35,32 @@ const describe = (rows, verb) => {
   return `${rows.length} bills worth ${formatCurrency(total)} in total ${verb}`;
 };
 
+/** What a restore does: a deleted bill comes back unpaid, a retained sale comes back with its payments. */
+function restoreMessage(rows) {
+  const retained = rows.filter((r) => r.retained).length;
+  if (rows.length === 1) {
+    return retained
+      ? `${describe(rows, 'goes back to the bills list with its payments as they were')}.`
+      : `${describe(rows, 'goes back to the bills list as an unpaid bill')}. Payments were settled when it was deleted, so record any payment again.`;
+  }
+  if (retained === rows.length) return `${describe(rows, 'go back to the bills list with their payments as they were')}.`;
+  if (!retained) return `${describe(rows, 'go back to the bills list as unpaid bills')}. Payments were settled when they were deleted, so record any payment again.`;
+  return `${describe(rows, 'go back to the bills list')}. Retained sales come back with their payments as they were; deleted bills come back unpaid, so record any payment on those again.`;
+}
+
+/** What clearing does: a deleted bill is gone for good, a retained sale only leaves the bin. */
+function purgeMessage(rows) {
+  const retained = rows.filter((r) => r.retained).length;
+  if (retained === rows.length) {
+    return `${describe(rows, rows.length === 1 ? 'leaves the recycle bin' : 'leave the recycle bin')}. ${rows.length === 1 ? 'It stays' : 'They stay'} in the books as a completed sale with ${rows.length === 1 ? 'its' : 'their'} payments, and can no longer be restored.`;
+  }
+  const kept = retained ? ' Retained sales only leave the recycle bin; they stay in the books.' : '';
+  return `${describe(rows, 'will be deleted permanently')}. Payment entries stay on the customer's statement.${kept} This can't be undone.`;
+}
+
 function TimeLeft({ bill }) {
   const remaining = formatTimeRemaining(bill.expiresAt);
+  const verb = bill.retained ? 'Retained' : 'Deleted';
   return (
     <Box>
       <Typography variant="body2" sx={{ fontWeight: 600, color: remaining.urgent ? 'error.main' : 'text.secondary', whiteSpace: 'nowrap' }}>
@@ -47,9 +71,9 @@ function TimeLeft({ bill }) {
         color="text.secondary"
         component="div"
         noWrap
-        title={`Deleted on ${formatDateTime(bill.deletedAt)}${bill.deletedByName ? ` by ${bill.deletedByName}` : ''}`}
+        title={`${verb} on ${formatDateTime(bill.binnedAt)}${bill.deletedByName ? ` by ${bill.deletedByName}` : ''}`}
       >
-        Deleted on {formatDate(bill.deletedAt)}
+        {verb} on {formatDate(bill.binnedAt)}
       </Typography>
     </Box>
   );
@@ -80,6 +104,8 @@ export default function BillRecycleBinPage() {
   const restoreMutation = useApiMutation((rows) => (rows.length === 1 ? billApi.restore(rows[0]._id) : billApi.restoreMany(rows.map((r) => r._id))));
   const purgeMutation = useApiMutation((rows) => (rows.length === 1 ? billApi.purge(rows[0]._id) : billApi.purgeMany(rows.map((r) => r._id))));
   const busy = restoreMutation.isPending || purgeMutation.isPending;
+  // Retained sales only leave the bin, so the confirmation says "remove" rather than "delete permanently".
+  const onlyRetained = Boolean(toPurge?.length) && toPurge.every((r) => r.retained);
 
   const rows = data?.data ?? [];
   const meta = data?.meta;
@@ -128,7 +154,7 @@ export default function BillRecycleBinPage() {
   const rowActions = (bill) => (
     <RowActions>
       <ActionIconButton title="Restore" ariaLabel={`Restore ${bill.billNo}`} disabled={busy} onClick={() => setToRestore([bill])}>
-        <ArchiveRestore size={16} />
+        <RestoreIcon size={16} />
       </ActionIconButton>
       <ActionIconButton title="Delete permanently" ariaLabel={`Permanently delete ${bill.billNo}`} color="error" disabled={busy} onClick={() => setToPurge([bill])}>
         <Trash2 size={16} />
@@ -165,7 +191,21 @@ export default function BillRecycleBinPage() {
       ),
       sx: { minWidth: 160 },
     },
-    { key: 'total', label: 'Total', align: 'right', render: (b) => <Money value={b.total} strong /> },
+    {
+      key: 'total',
+      label: 'Total',
+      align: 'right',
+      render: (b) => (
+        <>
+          <Money value={b.total} strong />
+          {b.retained && (
+            <Typography variant="caption" component="div" color="secondary.main" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+              Retained sale
+            </Typography>
+          )}
+        </>
+      ),
+    },
     { key: 'timeLeft', label: 'Time left', render: (b) => <TimeLeft bill={b} /> },
     { key: 'actions', label: 'Actions', align: 'right', render: rowActions },
   ];
@@ -192,7 +232,7 @@ export default function BillRecycleBinPage() {
         <Button size="small" onClick={clearSelection} disabled={busy}>Clear</Button>
       </Stack>
       <Stack direction="row" spacing={1}>
-        <Button size="small" variant="outlined" startIcon={<ArchiveRestore size={16} />} onClick={() => setToRestore(selectedRows)} disabled={busy}>
+        <Button size="small" variant="outlined" startIcon={<RestoreIcon size={16} />} onClick={() => setToRestore(selectedRows)} disabled={busy}>
           Restore
         </Button>
         <Button size="small" variant="outlined" color="error" startIcon={<Trash2 size={16} />} onClick={() => setToPurge(selectedRows)} disabled={busy}>
@@ -207,7 +247,7 @@ export default function BillRecycleBinPage() {
       <PageHeader
         breadcrumbs={[{ label: 'Bills', to: ROUTES.BILLS }, { label: 'Recycle bin' }]}
         title="Recycle bin"
-        subtitle={`Deleted bills stay here for ${BILL_RETENTION_DAYS} days, then they are removed permanently.`}
+        subtitle={`Bills stay here for ${BILL_RETENTION_DAYS} days. Deleted bills are then removed permanently; retained sales stay in the books.`}
       />
 
       <DataTable
@@ -225,7 +265,7 @@ export default function BillRecycleBinPage() {
         toolbar={(
           <>
             <ListToolbar>
-              <SearchField value={params.search} onSearch={params.setSearch} placeholder="Bill no., customer or contact" sx={{ maxWidth: { md: 380 } }} />
+              <SearchField value={params.search} onSearch={params.setSearch} placeholder="Bill no., customer or contact" sx={{ maxWidth: { md: 350 } }} />
             </ListToolbar>
             {selectionBar}
           </>
@@ -252,10 +292,10 @@ export default function BillRecycleBinPage() {
       <ConfirmDialog
         open={Boolean(toRestore)}
         title={toRestore?.length > 1 ? `Restore ${toRestore.length} bills?` : 'Restore bill?'}
-        message={toRestore && `${describe(toRestore, toRestore.length === 1 ? 'goes back to the bills list as an unpaid bill' : 'go back to the bills list as unpaid bills')}. Payments were settled when they were deleted, so record any payment again.`}
+        message={toRestore && restoreMessage(toRestore)}
         confirmLabel="Restore"
         tone="primary"
-        icon={ArchiveRestore}
+        icon={RestoreIcon}
         loading={restoreMutation.isPending}
         onConfirm={toRestore ? runAndClose(restoreMutation, toRestore, setToRestore) : undefined}
         onClose={() => setToRestore(null)}
@@ -263,9 +303,9 @@ export default function BillRecycleBinPage() {
 
       <ConfirmDialog
         open={Boolean(toPurge)}
-        title={toPurge?.length > 1 ? `Delete ${toPurge.length} bills permanently?` : 'Delete permanently?'}
-        message={toPurge && `${describe(toPurge, 'will be deleted permanently')}. Payment entries stay on the customer's statement. This can't be undone.`}
-        confirmLabel="Delete permanently"
+        title={onlyRetained ? (toPurge.length > 1 ? `Remove ${toPurge.length} bills from the recycle bin?` : 'Remove from recycle bin?') : toPurge?.length > 1 ? `Delete ${toPurge.length} bills permanently?` : 'Delete permanently?'}
+        message={toPurge && purgeMessage(toPurge)}
+        confirmLabel={onlyRetained ? 'Remove' : 'Delete permanently'}
         loading={purgeMutation.isPending}
         onConfirm={toPurge ? runAndClose(purgeMutation, toPurge, setToPurge) : undefined}
         onClose={() => setToPurge(null)}

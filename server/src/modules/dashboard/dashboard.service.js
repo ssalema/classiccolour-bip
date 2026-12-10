@@ -13,8 +13,15 @@ import { cached, TAGS } from '../../services/cache.js';
 import { lowStockProducts } from '../products/product.service.js';
 
 const TZ = env.APP_TIMEZONE;
-// Live bills: binned ones are already settled and never count. Purchases have no bin.
+// Sales: deleted bills are already settled and never count. A bill retained as a completed sale
+// still counts, for what was settled on it, with nothing pending. Purchases have no bin.
 const LIVE_BILLS = { deletedAt: null };
+// Bills on the active list only (recent bills, who owes).
+const ACTIVE_BILLS = { deletedAt: null, retainedAt: null };
+const IS_RETAINED = { $ne: [{ $ifNull: ['$retainedAt', null] }, null] };
+const SALE = { $cond: [IS_RETAINED, { $add: ['$paidAmount', '$advanceApplied'] }, '$total'] };
+const DUE = { $cond: [IS_RETAINED, 0, '$balanceDue'] };
+const STATUS = { $cond: [IS_RETAINED, 'paid', '$paymentStatus'] };
 const ALL = {};
 const r2 = (v) => roundMoney(v ?? 0);
 
@@ -69,19 +76,19 @@ async function billFigures(period, today, month) {
   const inP = inRange(period);
   const inT = inRange(today);
   const inM = inRange(month);
-  const isStatus = (s) => all(inP, { $eq: ['$paymentStatus', s] });
+  const isStatus = (s) => all(inP, { $eq: [STATUS, s] });
   const [row = {}] = await Bill.aggregate([
     { $match: anyRange(LIVE_BILLS, [period, today, month]) },
     {
       $group: {
         _id: null,
-        pSales: sumIf(inP, '$total'), pBills: sumIf(inP, 1), pDue: sumIf(inP, '$balanceDue'),
-        tSales: sumIf(inT, '$total'), tBills: sumIf(inT, 1), tDue: sumIf(inT, '$balanceDue'),
-        mSales: sumIf(inM, '$total'), mBills: sumIf(inM, 1), mDue: sumIf(inM, '$balanceDue'),
+        pSales: sumIf(inP, SALE), pBills: sumIf(inP, 1), pDue: sumIf(inP, DUE),
+        tSales: sumIf(inT, SALE), tBills: sumIf(inT, 1), tDue: sumIf(inT, DUE),
+        mSales: sumIf(inM, SALE), mBills: sumIf(inM, 1), mDue: sumIf(inM, DUE),
         ...Object.fromEntries(BILL_STATUSES.flatMap((s) => [
           [`${s}Count`, sumIf(isStatus(s), 1)],
-          [`${s}Amount`, sumIf(isStatus(s), '$total')],
-          [`${s}Due`, sumIf(isStatus(s), '$balanceDue')],
+          [`${s}Amount`, sumIf(isStatus(s), SALE)],
+          [`${s}Due`, sumIf(isStatus(s), DUE)],
         ])),
       },
     },
@@ -150,7 +157,7 @@ async function advanceFigures(period) {
 /** Customers with the most still pending on bills dated in the period. */
 function topPendingInPeriod(billMatch) {
   return Bill.aggregate([
-    { $match: { ...billMatch, balanceDue: { $gt: 0 } } },
+    { $match: { ...billMatch, retainedAt: null, balanceDue: { $gt: 0 } } },
     { $sort: { date: 1, _id: 1 } },
     {
       $group: {
@@ -199,7 +206,7 @@ export function billingDashboard({ from, to }) {
           { $sort: { amount: -1 } },
           { $limit: 6 },
         ]),
-        Bill.find(billMatch).sort({ date: -1, _id: -1 }).limit(6).select('billNo date customerName total balanceDue paymentStatus').lean(),
+        Bill.find({ ...billMatch, ...ACTIVE_BILLS }).sort({ date: -1, _id: -1 }).limit(6).select('billNo date customerName total balanceDue paymentStatus').lean(),
         lowStockProducts(8),
       ]);
 
@@ -245,7 +252,7 @@ export function billingMonthly(year) {
     const [bills, money] = await Promise.all([
       Bill.aggregate([
         { $match: withDate(LIVE_BILLS, from, to) },
-        { $group: { _id: month, sales: { $sum: '$total' }, bills: { $sum: 1 }, due: { $sum: '$balanceDue' } } },
+        { $group: { _id: month, sales: { $sum: SALE }, bills: { $sum: 1 }, due: { $sum: DUE } } },
       ]),
       Payment.aggregate([{ $match: withDate(REAL_IN, from, to) }, { $group: { _id: month, collected: { $sum: '$amount' } } }]),
     ]);
@@ -265,7 +272,7 @@ export function billingYearly() {
   return cached('dash:billing:yearly', async () => {
     const year = { $year: { date: '$date', timezone: TZ } };
     const [bills, money] = await Promise.all([
-      Bill.aggregate([{ $match: LIVE_BILLS }, { $group: { _id: year, sales: { $sum: '$total' }, bills: { $sum: 1 }, due: { $sum: '$balanceDue' } } }, { $sort: { _id: 1 } }]),
+      Bill.aggregate([{ $match: LIVE_BILLS }, { $group: { _id: year, sales: { $sum: SALE }, bills: { $sum: 1 }, due: { $sum: DUE } } }, { $sort: { _id: 1 } }]),
       Payment.aggregate([{ $match: REAL_IN }, { $group: { _id: year, collected: { $sum: '$amount' } } }]),
     ]);
     const moneyBy = new Map(money.map((m) => [m._id, m.collected]));

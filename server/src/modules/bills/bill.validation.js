@@ -149,10 +149,13 @@ export const deliveryPersonsQuery = z.object({ search: paginationQuery.search })
 
 export const billIdParam = z.object({ id: objectId });
 
-/** What happens to money paid on a bill being deleted: credited to advance or refunded. */
+/**
+ * What happens to money paid on a bill being deleted: credited to advance, refunded, or retained
+ * (the sale stands and its payments stay exactly as they were).
+ */
 export const deleteBillSchema = z
   .object({
-    refundTo: z.enum(['advance', 'cash']).default('advance'),
+    refundTo: z.enum(['advance', 'cash', 'retain']).default('advance'),
     refundMode: z.enum(PAYMENT_MODES).default('cash'),
   })
   .default({ refundTo: 'advance', refundMode: 'cash' });

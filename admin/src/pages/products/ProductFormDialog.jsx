@@ -80,7 +80,7 @@ export function ProductFormDialog({ open, onClose, product, onSaved }) {
     <Dialog open={open} onClose={isSubmitting ? undefined : onClose} maxWidth="sm" fullWidth component="form" onSubmit={submit} noValidate>
       <DialogTitle sx={{ pr: 7 }}>{isEdit ? 'Edit product' : 'Add product'}</DialogTitle>
       <DialogCloseButton onClose={onClose} disabled={isSubmitting} />
-      <DialogContent sx={{ pt: '8px !important' }}>
+      <DialogContent sx={{ pt: '8px !important', pb: 1 }}>
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
           <TextField
             label="Product name"

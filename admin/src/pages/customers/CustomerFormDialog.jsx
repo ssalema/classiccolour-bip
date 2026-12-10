@@ -75,7 +75,7 @@ export function CustomerFormDialog({ open, customer, onClose, onSaved, gstinRequ
       <Box component="form" noValidate onSubmit={submit}>
         <DialogTitle id="customer-form-title" sx={{ pr: 7, pb: 1 }}>{isEdit ? 'Edit customer' : 'Add customer'}</DialogTitle>
         <DialogCloseButton onClose={onClose} disabled={mutation.isPending} />
-        <DialogContent sx={{ display: 'grid', gap: 2.5, pt: '8px !important', pb: 1 }}>
+        <DialogContent sx={{ display: 'grid', gap: 2, pt: '8px !important', pb: 1 }}>
           {note && <Alert severity="info" variant="outlined">{note}</Alert>}
           <TextField label="Customer name" autoFocus={!gstinRequired} required {...register('name')} error={Boolean(errors.name)} helperText={errors.name?.message} />
           <PhoneField
@@ -92,9 +92,9 @@ export function CustomerFormDialog({ open, customer, onClose, onSaved, gstinRequ
             {...register('gstin')}
             slotProps={{ htmlInput: { maxLength: 15, style: { textTransform: 'uppercase' } } }}
             error={Boolean(errors.gstin)}
-            helperText={errors.gstin?.message ?? (gstinRequired ? 'Required for GST bills' : 'Optional')}
+            helperText={errors.gstin?.message ?? (gstinRequired ? 'Required for GST bills' : undefined)}
           />
-          <TextField label="Address" multiline minRows={2} {...register('address')} error={Boolean(errors.address)} helperText={errors.address?.message} />
+          <TextField label="Address" multiline rows={3} {...register('address')} error={Boolean(errors.address)} helperText={errors.address?.message} />
           {!isEdit && (
             <TextField
               label="Opening balance"

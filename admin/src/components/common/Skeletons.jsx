@@ -22,7 +22,7 @@ function PageHeaderSkeleton({ breadcrumbs = false, actions = 1, subtitle = true 
         alignItems: { xs: 'stretch', sm: 'flex-end' },
         justifyContent: 'space-between',
         gap: 2,
-        mb: 3,
+        mb: { xs: 2, sm: 2.5 },
       }}
     >
       <Box sx={{ minWidth: 0, flex: 1 }}>
@@ -150,7 +150,7 @@ export function DashboardSkeleton() {
     <Status>
       <PageHeaderSkeleton />
       <StatGridSkeleton />
-      <Box sx={{ display: 'grid', gap: { xs: 1.5, sm: 2 }, gridTemplateColumns: { xs: '1fr', lg: '1.6fr 1fr' }, mb: 3 }}>
+      <Box sx={{ display: 'grid', gap: { xs: 1.5, sm: 2 }, gridTemplateColumns: { xs: '1fr', lg: '1.6fr 1fr' }, mb: 2 }}>
         <ChartCardSkeleton />
         <ChartCardSkeleton />
       </Box>
@@ -175,7 +175,7 @@ export function DetailPageSkeleton() {
   return (
     <Status>
       <PageHeaderSkeleton breadcrumbs actions={2} subtitle={false} />
-      <Card sx={{ p: cardPadding, mb: 3, display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap' }}>
+      <Card sx={{ p: cardPadding, mb: 2, display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap' }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flex: '1 1 260px' }}>
           <Skeleton variant="circular" width={52} height={52} />
           <Box>

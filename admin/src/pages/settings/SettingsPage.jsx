@@ -59,7 +59,7 @@ export default function SettingsPage() {
     <>
       <PageHeader title="Settings" subtitle="Business details, branding, bill printing and users." />
       {tabs.length > 1 && (
-        <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: { xs: 2, sm: 3 } }}>
+        <Box sx={{ borderBottom: 1, borderColor: 'divider', mt: { xs: -1, sm: -1.5 }, mb: { xs: 2, sm: 3 } }}>
           <Tabs
             value={current?.value ?? false}
             onChange={(_, v) => selectTab(v)}

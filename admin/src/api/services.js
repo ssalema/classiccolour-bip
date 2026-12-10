@@ -74,6 +74,9 @@ export const productApi = {
   lowStock: () => get('/products/low-stock'),
   get: (id) => get(`/products/${id}`),
   create: (body) => unwrap(http.post('/products', body)),
+  // Bulk upload from a sheet: check the names, then add the rows.
+  bulkPreview: (names) => unwrap(http.post('/products/bulk/preview', { names })),
+  bulkCreate: (items) => unwrap(http.post('/products/bulk', { items })),
   update: (id, body) => unwrap(http.put(`/products/${id}`, body)),
   remove: (id) => unwrap(http.delete(`/products/${id}`)),
   uploadImage: (id, file, onProgress) => uploadFile(`/products/${id}/image`, file, onProgress),

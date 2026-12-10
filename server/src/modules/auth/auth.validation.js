@@ -1,24 +1,22 @@
 import { z } from 'zod';
+import { weaknessOf } from '../../utils/weakPassword.js';
 
-/** Fragments that top every leaked-password list (and the business name): a password containing one is guessable. */
-const WEAK_FRAGMENTS = [
-  'password', 'passw0rd', 'qwerty', 'asdfgh', 'zxcvbn', '123456', '654321', 'abcdef', 'abc123',
-  'admin', 'welcome', 'letmein', 'iloveyou', 'monkey', 'dragon', 'india', 'classic', 'colour', 'color',
-];
-const MIN_UNIQUE_CHARS = 5;
-
-/** Shared with the admin CLI (scripts/admin.js), so every way of setting a password has the same rules. */
+/**
+ * Shared with the admin CLI (scripts/admin.js), so every way of setting a password has the same rules.
+ * The last check refuses common, repeated and sequential passwords. The "contains your name or
+ * email" check needs the account, so the places that know it run `weaknessOf` again with it.
+ */
 export const password = z
   .string()
-  .min(10, 'Password must be at least 10 characters')
+  .min(8, 'Password must be at least 8 characters')
   .max(72, 'Password must be at most 72 characters')
-  .regex(/[A-Za-z]/, 'Password must contain a letter')
+  .regex(/[a-z]/, 'Password must contain a lowercase letter')
+  .regex(/[A-Z]/, 'Password must contain an uppercase letter')
   .regex(/\d/, 'Password must contain a number')
-  .refine((v) => new Set(v.toLowerCase()).size >= MIN_UNIQUE_CHARS, 'Password repeats too few characters')
-  .refine(
-    (v) => !WEAK_FRAGMENTS.some((w) => v.toLowerCase().includes(w)),
-    'Password is too common or easy to guess. Avoid words like "password", "admin" or the shop name',
-  );
+  .superRefine((v, ctx) => {
+    const reason = weaknessOf(v);
+    if (reason) ctx.addIssue({ code: 'custom', message: reason });
+  });
 
 export const username = z
   .string()

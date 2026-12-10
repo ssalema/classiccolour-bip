@@ -5,6 +5,7 @@ import { invalidateAuthCache } from '../../middlewares/auth.js';
 import { audit } from '../../services/audit.js';
 import { removeAvatar, uploadAvatar } from '../auth/auth.service.js';
 import { signAccessToken } from '../../utils/tokens.js';
+import { weaknessOf } from '../../utils/weakPassword.js';
 
 const LIST_FIELDS = 'username email fullName isActive avatar lastLoginAt lastSeenAt createdAt updatedAt';
 
@@ -115,6 +116,9 @@ export async function resetUserPassword(id, { currentPassword, password }, ctx) 
 
   const user = await User.findById(id).select('+password');
   if (!user) throw ApiError.notFound('User not found');
+  // Only now is the account known, so its own name and email can be ruled out.
+  const weakness = weaknessOf(password, { email: user.email, name: user.fullName });
+  if (weakness) throw ApiError.badRequest(weakness, [{ field: 'password', message: weakness }]);
   const keepSession = String(user._id) === ctx.user?.id ? ctx.sessionId : null;
   user.password = password;
   await user.save();

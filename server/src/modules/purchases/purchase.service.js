@@ -435,9 +435,23 @@ function diffPurchase(current, next) {
   return changes;
 }
 
+/** Records money paid on a purchase as it is edited, dated today. Returns the purchase after the payment. */
+async function payWhileEditing(purchase, body, amount, ctx, session) {
+  const settled = await settlePurchase(purchase, amount, session);
+  const { mode, reference } = body.payment;
+  await writeSupplierPayments(
+    [{ company: purchase.company, purchase: purchase._id, purchaseNo: purchase.purchaseNo, invoiceNo: settled.invoiceNo, amount, mode, reference, date: new Date(), note: 'Paid while editing the purchase', batchId: newBatchId(), requestId: body.requestId }],
+    ctx,
+    session,
+  );
+  await adjustCompany(purchase.company, { totalPaid: amount, outstanding: -amount }, session);
+  await audit(ctx, { action: 'purchase.payment', entity: 'Purchase', entityId: purchase._id, label: purchase.purchaseNo, summary: `₹${amount} ${mode}` }, session);
+  return settled;
+}
+
 /**
  * Edits a purchase: stock is re-diffed per product (can't remove stock already sold)
- * and the total can't drop below what was already paid.
+ * and the total can't drop below what was already paid. Money paid in the same save is recorded on top.
  */
 export async function updatePurchase(id, body, ctx) {
   try {
@@ -445,7 +459,10 @@ export async function updatePurchase(id, body, ctx) {
       const current = await Purchase.findOne({ _id: id }).session(session).lean();
       if (!current) throw ApiError.notFound('Purchase not found');
       // Retry of a save that already went through (response lost): report it, don't refuse it.
-      if (body.requestId && current.history?.some((h) => h.requestId === body.requestId)) return { purchase: current, changed: false, replayed: true };
+      // A save that only recorded a payment leaves no history entry, but its payment carries the requestId.
+      if (body.requestId && (current.history?.some((h) => h.requestId === body.requestId) || (await SupplierPayment.exists({ requestId: body.requestId }).session(session)))) {
+        return { purchase: current, changed: false, replayed: true };
+      }
       if (body.updatedAt && current.updatedAt?.getTime() !== body.updatedAt.getTime()) throw ApiError.conflict(EDIT_CONFLICT);
 
       const rows = await resolveTypedProducts(body.items, ctx, session);
@@ -461,11 +478,16 @@ export async function updatePurchase(id, body, ctx) {
       if (total < current.paidAmount - 0.004) {
         throw ApiError.badRequest(`The total cannot be less than ₹${current.paidAmount} already paid. Void a payment first.`);
       }
+      const balanceDue = roundMoney(total - current.paidAmount);
+      const payAmount = roundMoney(body.payment?.amount ?? 0);
+      if (payAmount > balanceDue + 0.004) {
+        throw ApiError.badRequest(`Only ₹${balanceDue} is pending on this purchase.`, [{ field: 'payment.amount', message: 'More than the amount pending' }]);
+      }
       const next = { invoiceNo: body.invoiceNo, date: body.date, items, notes: body.notes, ...totals };
       const changes = diffPurchase(current, next);
-      if (!changes.length) return { purchase: current, changed: false };
+      if (!changes.length && !payAmount) return { purchase: current, changed: false };
+      if (!changes.length) return { purchase: await payWhileEditing(current, body, payAmount, ctx, session), changed: true };
 
-      const balanceDue = roundMoney(total - current.paidAmount);
       const at = new Date();
       const updated = await Purchase.findOneAndUpdate(
         { _id: id, updatedAt: current.updatedAt, paidAmount: current.paidAmount },
@@ -494,7 +516,8 @@ export async function updatePurchase(id, body, ctx) {
         summary: `${changes.length} change${changes.length === 1 ? '' : 's'}`,
         meta: { fields: changes.map((c) => c.label), fromTotal: current.total, toTotal: total },
       }, session);
-      return { purchase: updated, changed: true };
+      const purchase = payAmount ? await payWhileEditing(updated, body, payAmount, ctx, session) : updated;
+      return { purchase, changed: true };
     });
     if (result.changed) invalidateCache(TAGS.PURCHASES, TAGS.STOCK);
     return result;

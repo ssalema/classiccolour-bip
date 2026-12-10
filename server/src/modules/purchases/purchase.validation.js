@@ -57,6 +57,15 @@ const invoiceNo = optionalString(60);
 // Round the total to whole rupees: down drops the paise, up goes to the next rupee.
 const roundOff = z.enum(['none', 'down', 'up']).default('none');
 
+// Money paid to the supplier as the purchase is saved (0 = pay later).
+const paymentAtSave = z
+  .object({
+    amount: money('Amount paid').default(0),
+    mode: paymentMode.default('cash'),
+    reference: optionalString(80),
+  })
+  .default({ amount: 0, mode: 'cash', reference: '' });
+
 export const createPurchaseSchema = z.object({
   company: objectId,
   invoiceNo,
@@ -65,13 +74,7 @@ export const createPurchaseSchema = z.object({
   gst,
   roundOff,
   notes: optionalString(300),
-  payment: z
-    .object({
-      amount: money('Amount paid').default(0),
-      mode: paymentMode.default('cash'),
-      reference: optionalString(80),
-    })
-    .default({ amount: 0, mode: 'cash', reference: '' }),
+  payment: paymentAtSave,
   requestId,
 }).superRefine(rowsHaveGst);
 
@@ -83,6 +86,8 @@ export const updatePurchaseSchema = z.object({
   gst,
   roundOff,
   notes: optionalString(300),
+  // Money paid while editing: added on top of what is already paid.
+  payment: paymentAtSave,
   updatedAt: versionField,
   requestId,
 }).superRefine(rowsHaveGst);

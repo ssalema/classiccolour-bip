@@ -1,6 +1,6 @@
-import { Fragment } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { amountInWords } from '../../utils/amountInWords';
-import { formatAmount, formatChallanDate, formatNumber, formatPhone, roundMoney } from '../../utils/format';
+import { formatAmount, formatChallanDate, formatNumber, formatPhone, roundMoney, toLocalContact } from '../../utils/format';
 import { A5_ITEM_LIMIT } from '../../config/constants';
 
 /** Single-page bills are padded to this many rows so short bills keep a steady layout. */
@@ -50,8 +50,6 @@ function normalizeBill(bill) {
     deliveryName: bill.deliveryPerson?.name ?? '',
     deliveryPhone: bill.deliveryPerson?.phone ?? '',
     items,
-    // The Shade No. column prints only when some item has one; decided per bill so every page matches.
-    hasShade: items.some((i) => i.shadeNo),
     subtotal,
     discount: roundMoney(subtotal - net + extraDiscount),
     gst,
@@ -72,33 +70,27 @@ function chunk(items, size) {
   return pages;
 }
 
-function Header({ business, print, logoUrl, pageLabel }) {
+function Header({ business, print, logoUrl }) {
   // Every saved number prints, so adding or removing one in Settings changes the next bill printed.
   const numbers = business.contactNumbers ?? [business.contactNumber, business.alternateNumber];
-  const contacts = numbers.filter(Boolean).map((n) => formatPhone(n) || n);
+  const contacts = numbers.filter(Boolean).map((n) => toLocalContact(n) || n);
   const showLogo = print.showLogo && logoUrl;
   return (
     <header className="bl-head">
       <div className="bl-title-row">
-        {pageLabel && <span className="bl-page-no">{pageLabel}</span>}
-        <span className="bl-title">BILL</span>
-        {print.showContact && (contacts.length > 0 || business.email) && (
-          <span className="bl-head-contact">
-            {contacts.length > 0 && (
-              <>
-                <span className="bl-label">Contact:</span>{' '}
-                <span className="bl-value">
-                  {contacts.map((c, i) => (
-                    <Fragment key={c}>
-                      {i > 0 && ' / '}
-                      <span className="bl-head-phone">{c}</span>
-                    </Fragment>
-                  ))}
-                </span>
-              </>
-            )}
-            {business.email && <span className="bl-head-email">{business.email}</span>}
-          </span>
+        <span className="bl-title">SELL BILL</span>
+        {print.showContact && contacts.length > 0 && (
+          <div className="bl-head-contact">
+            {/* "Contact:" once, the numbers stacked under each other. */}
+            <div className="bl-head-mob">
+              <span className="bl-label">Contact:</span>
+              <span className="bl-head-phones">
+                {contacts.map((c) => (
+                  <span key={c} className="bl-head-phone">{c}</span>
+                ))}
+              </span>
+            </div>
+          </div>
         )}
       </div>
       <div className="bl-biz">
@@ -114,27 +106,67 @@ function Header({ business, print, logoUrl, pageLabel }) {
   );
 }
 
-/** The A5 bill: one `.bl-page` per A5_ITEM_LIMIT rows; totals print on the last page. */
+/** Rows per page: at most A5_ITEM_LIMIT each, as a starting point before measuring. */
+const defaultSizes = (count) => chunk(Array.from({ length: count }), A5_ITEM_LIMIT).map((p) => p.length);
+
+/**
+ * Splits rows across pages so each page fits on A5. Starts at A5_ITEM_LIMIT rows a page, then
+ * measures after layout: a page that runs past A5 (wrapped descriptions, or totals + footer not
+ * fitting under the last rows) hands its last row to the next page, opening a new last page if
+ * needed, until every page fits. Runs before paint, so the overflowing layout is never shown.
+ */
+function usePageSizes(rootRef, count, key) {
+  const [state, setState] = useState({ key, sizes: defaultSizes(count) });
+  const sizes = state.key === key ? state.sizes : defaultSizes(count);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const pages = Array.from(root.children);
+    if (pages.length !== sizes.length) return;
+    const index = pages.findIndex((page) => {
+      const limit = parseFloat(getComputedStyle(page).minHeight) || 0;
+      return limit > 0 && page.offsetHeight > limit + 1;
+    });
+    if (index === -1) return;
+    const next = [...sizes];
+    const lastPage = index === next.length - 1;
+    // Nothing left to move (a lone row, or a totals page with no rows): leave it as is.
+    if (next[index] <= (lastPage ? 0 : 1)) return;
+    next[index] -= 1;
+    if (lastPage) next.push(1);
+    else next[index + 1] += 1;
+    setState({ key, sizes: next });
+  });
+
+  return sizes;
+}
+
+/** The A5 bill: rows split across `.bl-page`s that each fit A5; totals print on the last page. */
 export function BillSheet({ bill, business = {}, logoUrl = '' }) {
   const data = normalizeBill(bill);
   const print = { ...DEFAULT_PRINT, ...(business.print ?? {}) };
   const billing = business.billing ?? {};
-  const pages = chunk(data.items, A5_ITEM_LIMIT);
+  const rootRef = useRef(null);
+  // Anything that changes a page's height starts the split over.
+  const layoutKey = JSON.stringify([data, print, billing, business.gstin, Boolean(logoUrl)]);
+  const sizes = usePageSizes(rootRef, data.items.length, layoutKey);
+  const pages = sizes.reduce((acc, size) => {
+    const start = acc.reduce((t, p) => t + p.length, 0);
+    acc.push(data.items.slice(start, start + size));
+    return acc;
+  }, []);
 
   return (
-    <div className="bl-root">
+    <div className="bl-root" ref={rootRef}>
       {pages.map((rows, pageIndex) => {
         const last = pageIndex === pages.length - 1;
-        const offset = pageIndex * A5_ITEM_LIMIT;
+        const offset = sizes.slice(0, pageIndex).reduce((t, s) => t + s, 0);
         const filler = pages.length === 1 ? Math.max(0, MIN_ROWS - rows.length) : 0;
+        const pageLabel = pages.length > 1 ? `Page ${pageIndex + 1} of ${pages.length}` : '';
         return (
           <div className="bl-page" key={pageIndex}>
-            <Header
-              business={business}
-              print={print}
-              logoUrl={logoUrl}
-              pageLabel={pages.length > 1 ? `Page ${pageIndex + 1} of ${pages.length}` : ''}
-            />
+            <Header business={business} print={print} logoUrl={logoUrl} />
 
             <div className="bl-meta">
               <div className="bl-meta-row">
@@ -169,7 +201,6 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                 <tr>
                   <th className="bl-col-sr">Sr. No.</th>
                   <th className="bl-desc">Description</th>
-                  {data.hasShade && <th className="bl-col-shade">Shade No.</th>}
                   <th className="bl-col-qty">Qty</th>
                   <th className="bl-col-rate">Rate</th>
                   <th className="bl-col-disc">Disc%</th>
@@ -181,8 +212,10 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                   // eslint-disable-next-line react/no-array-index-key
                   <tr key={i}>
                     <td className="bl-col-sr">{offset + i + 1}</td>
-                    <td className="bl-desc">{item.description}</td>
-                    {data.hasShade && <td className="bl-col-shade">{item.shadeNo || 'NA'}</td>}
+                    <td className="bl-desc">
+                      {item.description}
+                      {item.shadeNo && item.shadeNo.toUpperCase() !== 'NA' && ` (${item.shadeNo})`}
+                    </td>
                     <td className="bl-col-qty">
                       {formatNumber(item.qty)}
                     </td>
@@ -193,7 +226,7 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                 ))}
                 {Array.from({ length: filler }, (_, i) => (
                   <tr className="bl-filler" key={`f-${i}`} aria-hidden="true">
-                    {Array.from({ length: data.hasShade ? 7 : 6 }, (_, c) => (
+                    {Array.from({ length: 6 }, (_, c) => (
                       // eslint-disable-next-line react/no-array-index-key
                       <td key={c} />
                     ))}
@@ -280,11 +313,12 @@ export function BillSheet({ bill, business = {}, logoUrl = '' }) {
                     </div>
                   )}
                 </footer>
+                {pageLabel && <div className="bl-page-no">{pageLabel}</div>}
               </>
             ) : (
               <>
                 <div className="bl-spacer" />
-                <div className="bl-continued">Continued on next page…</div>
+                <div className="bl-page-no">{pageLabel}</div>
               </>
             )}
           </div>

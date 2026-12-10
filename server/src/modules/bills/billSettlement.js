@@ -17,7 +17,7 @@ export async function settleBill(bill, { cash = 0, advance = 0 }, session) {
   if (balanceDue < -0.004) throw ApiError.badRequest('Payment is more than the amount pending on this bill.');
 
   const updated = await Bill.findOneAndUpdate(
-    { _id: bill._id, deletedAt: null, paidAmount: bill.paidAmount, advanceApplied: bill.advanceApplied },
+    { _id: bill._id, deletedAt: null, retainedAt: null, paidAmount: bill.paidAmount, advanceApplied: bill.advanceApplied },
     { $set: { paidAmount, advanceApplied, balanceDue: Math.max(0, balanceDue), paymentStatus: paymentStatusOf(bill.total, balanceDue) } },
     { returnDocument: 'after', session, timestamps: false },
   ).lean();
@@ -27,7 +27,7 @@ export async function settleBill(bill, { cash = 0, advance = 0 }, session) {
 
 /** Spreads `amount` over a customer's unpaid bills, oldest first. `as` is 'cash' or 'advance'. */
 export async function allocateOldestFirst(customerId, amount, as, session) {
-  const bills = await Bill.find({ customer: customerId, deletedAt: null, balanceDue: { $gt: 0 } })
+  const bills = await Bill.find({ customer: customerId, deletedAt: null, retainedAt: null, balanceDue: { $gt: 0 } })
     .sort({ date: 1, _id: 1 })
     .select('billNo total paidAmount advanceApplied balanceDue')
     .session(session)

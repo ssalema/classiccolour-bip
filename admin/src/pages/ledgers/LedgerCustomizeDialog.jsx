@@ -38,7 +38,7 @@ export function LedgerCustomizeDialog({ open, onClose, type, ledger, prefs, onCh
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ pr: 7 }}>Customize {ledger?.label ?? 'ledger'}</DialogTitle>
       <DialogCloseButton onClose={onClose} />
-      <DialogContent sx={{ display: 'grid', gap: 2.5, pt: '4px !important' }}>
+      <DialogContent sx={{ display: 'grid', gap: 2, pt: '4px !important' }}>
         <Group title="Columns" hint="Shown on screen, in the PDF and in the Excel file (detailed view).">
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, 1fr)' } }}>
             {columns.map((c) => (

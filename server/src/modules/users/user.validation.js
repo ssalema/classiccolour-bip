@@ -1,15 +1,20 @@
 import { z } from 'zod';
 import { email, fullName as optionalName, password } from '../auth/auth.validation.js';
-
+import { weaknessOf } from '../../utils/weakPassword.js';
 
 /** Full name is shown everywhere as the user name, so it is required. */
 const requiredName = optionalName.pipe(z.string().min(1, 'User name is required'));
 
-export const createUserSchema = z.object({
-  email,
-  fullName: requiredName,
-  password,
-});
+export const createUserSchema = z
+  .object({
+    email,
+    fullName: requiredName,
+    password,
+  })
+  .superRefine((d, ctx) => {
+    const reason = weaknessOf(d.password, { email: d.email, name: d.fullName });
+    if (reason) ctx.addIssue({ code: 'custom', path: ['password'], message: reason });
+  });
 
 export const updateUserSchema = z.object({
   email,

@@ -96,17 +96,8 @@ function collectFontFaceCss() {
   return fontFaceCss;
 }
 
-/** Renders a React element to static HTML (avoids loading react-dom/server). */
-function renderMarkup(element) {
-  const container = document.createElement('div');
-  const root = createRoot(container);
-  try {
-    flushSync(() => root.render(element));
-    return container.innerHTML;
-  } finally {
-    root.unmount();
-  }
-}
+/** A page exactly as tall as the paper can spill onto a blank page through rounding: leave slack. */
+const PRINT_PAGE_CSS = '.bl-page { min-height: 208.5mm; break-inside: avoid; page-break-inside: avoid; }';
 
 // The logo is inlined once per URL: html2canvas can't draw blocked cross-origin images.
 const inlinedImages = new Map();
@@ -156,8 +147,11 @@ async function waitForFonts(doc = document) {
   }
 }
 
-/** Offscreen A5-wide iframe holding only the bill markup and CSS, so html2canvas clones a few KB. */
-async function openRenderFrame() {
+/**
+ * Offscreen A5-wide iframe holding only the bill markup and CSS, so html2canvas clones a few KB.
+ * The bill is laid out here for real, so its pages are split to fit before anything is captured.
+ */
+async function openRenderFrame(extraCss = '') {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('aria-hidden', 'true');
   iframe.tabIndex = -1;
@@ -167,6 +161,7 @@ async function openRenderFrame() {
 <style>${collectFontFaceCss()}
 ${billCss}
 html, body { margin: 0; padding: 0; width: ${A5_WIDTH_PX}px; background: #fff; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+${extraCss}
 </style></head><body><div id="doc-root"></div></body></html>`;
 
   const loaded = new Promise((resolve) => {
@@ -340,15 +335,22 @@ export async function downloadBillPdf({ bill, business, logoUrl }) {
 /** Desktop print: A5 pages through a hidden iframe, keeping the app UI out of the printout. */
 async function printViaIframe(bill, business, logoUrl) {
   const logo = await inlineImage(logoUrl);
-  const markup = renderMarkup(<BillSheet bill={bill} business={business} logoUrl={logo} />);
+  // Laid out offscreen at the printed page height first, so long bills are split across pages
+  // the same way as the preview and PDF; static markup would skip that measuring step.
+  const frame = await openRenderFrame(PRINT_PAGE_CSS);
+  let markup;
+  try {
+    markup = (await frame.render(<BillSheet bill={bill} business={business} logoUrl={logo} />)).outerHTML;
+  } finally {
+    frame.close();
+  }
   const html = `<!doctype html><html><head><meta charset="utf-8">
 <title>${billFileBase(bill).replace(/</g, '&lt;')}</title>
 <style>${collectFontFaceCss()}
 ${billCss}
 @page { size: A5 portrait; margin: 0; }
 html, body { margin: 0; padding: 0; background: #fff; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-/* A page exactly as tall as the paper can spill onto a blank page through rounding: leave slack. */
-.bl-page { min-height: 208.5mm; break-inside: avoid; page-break-inside: avoid; }
+${PRINT_PAGE_CSS}
 </style></head><body>${markup}</body></html>`;
 
   const iframe = document.createElement('iframe');

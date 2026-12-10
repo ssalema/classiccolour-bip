@@ -19,14 +19,17 @@ const differs = (a, b, eps = 0.005) => Math.abs((a ?? 0) - (b ?? 0)) >= eps;
 async function customers() {
   const [billRows, ledgerRows] = await Promise.all([
     Bill.aggregate([
+      // Deleted bills were settled and count for nothing. A bill retained as a completed sale stays
+      // billed and paid for what was settled, off the bill count, with nothing pending.
       { $match: { deletedAt: null } },
+      { $addFields: { retained: { $ne: [{ $ifNull: ['$retainedAt', null] }, null] } } },
       {
         $group: {
           _id: '$customer',
-          billCount: { $sum: 1 },
-          totalBilled: { $sum: '$total' },
+          billCount: { $sum: { $cond: ['$retained', 0, 1] } },
+          totalBilled: { $sum: { $cond: ['$retained', { $add: ['$paidAmount', '$advanceApplied'] }, '$total'] } },
           totalPaid: { $sum: { $add: ['$paidAmount', '$advanceApplied'] } },
-          outstanding: { $sum: '$balanceDue' },
+          outstanding: { $sum: { $cond: ['$retained', 0, '$balanceDue'] } },
           lastBillAt: { $max: '$date' },
         },
       },

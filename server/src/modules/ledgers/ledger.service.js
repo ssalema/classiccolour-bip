@@ -66,6 +66,8 @@ const VALUE_HISTORY = {
       at: '$$h.at',
       action: '$$h.action',
       total: { $first: { $filter: { input: { $ifNull: ['$$h.changes', []] }, as: 'c', cond: { $eq: ['$$c.field', 'total'] } } } },
+      // Set on a bill retained as a completed sale (and on its restore): from total to the settled amount.
+      retained: { $first: { $filter: { input: { $ifNull: ['$$h.changes', []] }, as: 'c', cond: { $eq: ['$$c.field', 'retained'] } } } },
     },
   },
 };
@@ -73,6 +75,8 @@ const VALUE_HISTORY = {
 /**
  * The value timeline of a bill or purchase: created at its date for its original total, then every
  * edit that changed the total, every delete and every restore, each dated when it happened.
+ * A bill retained as a completed sale cancels only its unpaid part (`kept` is what stays a sale),
+ * and its restore brings back that same part.
  * If the history is incomplete (records older than edit tracking) every entry uses today's total.
  */
 function valueTimeline(doc) {
@@ -85,12 +89,15 @@ function valueTimeline(doc) {
   const when = (at) => new Date(Math.max(new Date(at).getTime(), docDate.getTime()));
   const out = [{ kind: 'create', at: docDate, amount: running }];
   let deleted = false;
+  let kept = null; // settled amount kept by the last delete when it retained the sale
   for (const h of history) {
     if (h.action === 'delete') {
       deleted = true;
-      out.push({ kind: 'cancel', at: when(h.at), amount: running, n: out.length });
+      kept = h.retained ? Number(h.retained.to) : null;
+      out.push({ kind: 'cancel', at: when(h.at), amount: roundMoney(running - (kept ?? 0)), kept, n: out.length });
     } else if (h.action === 'restore') {
-      out.push({ kind: 'restore', at: when(h.at), amount: running, n: out.length });
+      out.push({ kind: 'restore', at: when(h.at), amount: roundMoney(running - (kept ?? 0)), kept, n: out.length });
+      kept = null;
     } else if (isEdit(h)) {
       const next = Number(h.total.to);
       const diff = roundMoney(next - running);
@@ -100,7 +107,8 @@ function valueTimeline(doc) {
   }
   if (doc.deletedAt && !deleted) out.push({ kind: 'cancel', at: when(doc.deletedAt), amount: running, n: out.length });
   if (!Number.isFinite(running) || Math.abs(running - Number(doc.total)) >= EPS) {
-    return out.filter((e) => e.kind !== 'edit').map((e) => ({ ...e, amount: Number(doc.total) }));
+    const total = Number(doc.total);
+    return out.filter((e) => e.kind !== 'edit').map((e) => ({ ...e, amount: e.kept == null ? total : roundMoney(total - e.kept) }));
   }
   return out;
 }
@@ -108,7 +116,7 @@ function valueTimeline(doc) {
 const loadBills = (match) =>
   Bill.aggregate([
     { $match: match },
-    { $project: { billNo: 1, date: 1, customer: 1, customerName: 1, total: 1, deletedAt: 1, history: VALUE_HISTORY } },
+    { $project: { billNo: 1, date: 1, customer: 1, customerName: 1, total: 1, paidAmount: 1, advanceApplied: 1, deletedAt: 1, retainedAt: 1, history: VALUE_HISTORY } },
   ]);
 
 const loadPurchases = (match) =>
@@ -131,6 +139,12 @@ function billEntries(bill, { side, section, showCancelled }) {
   const raise = side;
   const lower = side === 'debit' ? 'credit' : 'debit';
   const base = { section, ref: bill.billNo, refKind: 'Bill', refId: idOf(bill._id), party: bill.customerName, tie: idOf(bill._id) };
+  // Retained as a completed sale, with cancellations hidden: one entry for what was settled, which
+  // its untouched payments balance. Earlier delete / restore pairs net to nothing, so they can go.
+  if (!showCancelled && bill.retainedAt) {
+    const settled = roundMoney((bill.paidAmount ?? 0) + (bill.advanceApplied ?? 0));
+    return [entry({ ...base, id: `bill:${bill._id}:retained`, at: new Date(bill.date), order: 0, type: 'bill', [raise]: settled, particulars: `Bill ${bill.billNo} (retained as completed sale)` })];
+  }
   const out = [];
   for (const e of valueTimeline(bill)) {
     const id = `bill:${bill._id}:${e.kind}:${e.n ?? 0}`;
@@ -142,10 +156,13 @@ function billEntries(bill, { side, section, showCancelled }) {
         [e.amount > 0 ? raise : lower]: Math.abs(e.amount),
         particulars: `Bill ${bill.billNo} edited: ${inr(e.from)} → ${inr(e.to)}`,
       }));
-    } else if (showCancelled && e.kind === 'cancel') {
+    } else if (showCancelled && e.kind === 'cancel' && e.amount >= EPS) {
       // Before the refund / "credited to advance" rows written by the same delete, at the same instant.
-      out.push(entry({ ...base, id, at: e.at, order: 1, type: 'bill_cancel', [lower]: e.amount, particulars: `Bill ${bill.billNo} cancelled` }));
-    } else if (showCancelled && e.kind === 'restore') {
+      const particulars = e.kept == null
+        ? `Bill ${bill.billNo} cancelled`
+        : `Bill ${bill.billNo} retained as completed sale: ${inr(e.amount)} pending cancelled`;
+      out.push(entry({ ...base, id, at: e.at, order: 1, type: 'bill_cancel', [lower]: e.amount, particulars }));
+    } else if (showCancelled && e.kind === 'restore' && e.amount >= EPS) {
       out.push(entry({ ...base, id, at: e.at, order: 1, type: 'bill_restore', [raise]: e.amount, particulars: `Bill ${bill.billNo} restored` }));
     }
   }
@@ -660,7 +677,7 @@ async function outstandingLedger({ partyId, partyType, from, to, opts, view }) {
     parties = await Customer.find(filter).select('name phone openingDue createdAt').lean();
     if (partyId && !parties.length) throw ApiError.notFound('Customer not found');
     docs = wantDocs
-      ? await Bill.find({ customer: { $in: parties.map((p) => p._id) }, deletedAt: null, balanceDue: { $gt: 0.004 }, ...(date && { date }) })
+      ? await Bill.find({ customer: { $in: parties.map((p) => p._id) }, deletedAt: null, retainedAt: null, balanceDue: { $gt: 0.004 }, ...(date && { date }) })
         .select('billNo date customer total paidAmount advanceApplied balanceDue')
         .sort({ date: 1, _id: 1 })
         .lean()

@@ -45,11 +45,11 @@ const padRows = (rows) => [...rows, ...Array.from({ length: Math.max(0, DEFAULT_
 const sentRowIndexes = (rows = []) => rows.flatMap((row, index) => (isBlankRow(row) ? [] : [index]));
 const remapItemField = (field, indexes) =>
   field.replace(/^items\.(\d+)(?=\.|$)/, (match, n) => (indexes[Number(n)] === undefined ? match : `items.${indexes[Number(n)]}`));
-const ITEM_GRID = 'minmax(0, 3fr) minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.3fr) 40px';
+const ITEM_GRID = 'minmax(0, 3.8fr) minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.3fr) 40px';
 // With GST on, each row also shows its taxable amount, GST % and tax. The columns get a minimum
 // width and the list scrolls sideways on narrower screens, rather than squeezing the inputs.
-const GST_ITEM_GRID = 'minmax(170px, 2.6fr) minmax(64px, 0.8fr) minmax(92px, 1.1fr) minmax(88px, 1fr) minmax(88px, 1fr) minmax(92px, 1fr) minmax(104px, 1.1fr) minmax(92px, 1.1fr) 40px';
-const GST_GRID_MIN_WIDTH = 900;
+const GST_ITEM_GRID = 'minmax(230px, 3.8fr) minmax(64px, 0.8fr) minmax(92px, 1.1fr) minmax(88px, 1fr) minmax(88px, 1fr) minmax(92px, 1fr) minmax(84px, 0.8fr) minmax(92px, 1.1fr) 40px';
+const GST_GRID_MIN_WIDTH = 940;
 const ITEM_HEADERS = ['Product', 'Qty', 'Rate', 'Discount ₹', 'Amount', ''];
 const GST_ITEM_HEADERS = ['Product', 'Qty', 'Rate', 'Discount ₹', 'Taxable', 'GST %', 'Tax', 'Amount', ''];
 const num = (v) => Number(v) || 0;
@@ -135,6 +135,8 @@ const schema = z
     paidAmount: z.coerce.number().min(0, 'Cannot be negative'),
     mode: z.enum(PAYMENT_MODES),
     reference: z.string().trim().max(80, 'Too long'),
+    // Paid on this purchase before this edit (0 for a new one); not sent.
+    alreadyPaid: z.number().default(0),
   })
   .superRefine((v, ctx) => {
     if (!v.company) ctx.addIssue({ code: 'custom', path: ['company'], message: 'Choose a company' });
@@ -142,7 +144,8 @@ const schema = z
       v.items.forEach((i) => i.gstPercent > 0 || ctx.addIssue({ code: 'custom', path: ['items', i.row, 'gstPercent'], message: 'Choose GST %' }));
     }
     const { total } = purchaseTotals(v.items, v);
-    if (v.paidAmount > total + 0.004) ctx.addIssue({ code: 'custom', path: ['paidAmount'], message: `Cannot be more than ${formatCurrency(total)}` });
+    const pending = Math.max(0, roundMoney(total - v.alreadyPaid));
+    if (v.paidAmount > pending + 0.004) ctx.addIssue({ code: 'custom', path: ['paidAmount'], message: `Cannot be more than ${formatCurrency(pending)}` });
   });
 
 function SummaryLine({ label, value, tone, strong = false }) {
@@ -346,14 +349,15 @@ function toForm(purchase) {
     notes: purchase.notes ?? '',
     gstEnabled,
     roundOff: roundOffModeOf(purchase.roundOff),
-    paidAmount: 0,
+    paidAmount: '',
     mode: 'cash',
     reference: '',
+    alreadyPaid: purchase.paidAmount ?? 0,
   };
 }
 
 const NEW_DEFAULTS = () => ({
-  company: null, invoiceNo: '', date: now(), items: padRows([]), notes: '', gstEnabled: false, roundOff: 'none', paidAmount: '', mode: 'cash', reference: '',
+  company: null, invoiceNo: '', date: now(), items: padRows([]), notes: '', gstEnabled: false, roundOff: 'none', paidAmount: '', mode: 'cash', reference: '', alreadyPaid: 0,
 });
 
 function Editor({ purchase }) {
@@ -414,6 +418,11 @@ function Editor({ purchase }) {
   const productCount = (items ?? []).filter((i) => i.product || i.productName?.trim()).length;
   const paid = Number(useWatch({ control, name: 'paidAmount' })) || 0;
   const mode = useWatch({ control, name: 'mode' });
+  // Editing: money already paid stays on the purchase; a payment now is added on top.
+  const alreadyPaid = isEdit ? purchase.paidAmount ?? 0 : 0;
+  const pendingBefore = Math.max(0, roundMoney(total - alreadyPaid));
+  const paidNow = Math.min(paid, pendingBefore);
+  const pendingAfter = roundMoney(pendingBefore - paidNow);
 
   // ?company=<id> from a company page preselects the supplier.
   const presetCompany = !isEdit ? searchParams.get('company') : null;
@@ -479,8 +488,9 @@ function Editor({ purchase }) {
     }
     const rows = v.items.map((i) => ({ ...(i._id ? { _id: i._id } : {}), ...(i.product ? { product: i.product._id } : { productName: i.productName }), qty: Number(i.qty), rate: roundMoney(i.rate), discountPercent: 0, discountAmount: roundMoney(i.discountAmount), gstPercent: v.gstEnabled ? num(i.gstPercent) : 0 }));
     const gst = { enabled: v.gstEnabled };
+    const payment = { amount: roundMoney(v.paidAmount), mode: v.mode, reference: v.reference };
     const body = isEdit
-      ? { invoiceNo: v.invoiceNo, date: toIsoDate(v.date), items: rows, gst, roundOff: v.roundOff, notes: v.notes, updatedAt: loadedVersion.current, requestId: requestId.current }
+      ? { invoiceNo: v.invoiceNo, date: toIsoDate(v.date), items: rows, gst, roundOff: v.roundOff, notes: v.notes, payment, updatedAt: loadedVersion.current, requestId: requestId.current }
       : {
           company: v.company._id,
           invoiceNo: v.invoiceNo,
@@ -489,13 +499,13 @@ function Editor({ purchase }) {
           gst,
           roundOff: v.roundOff,
           notes: v.notes,
-          payment: { amount: roundMoney(v.paidAmount), mode: v.mode, reference: v.reference },
+          payment,
           requestId: requestId.current,
         };
     const rowIndexes = sentRowIndexes(getValues('items'));
     return mutation.mutateAsync(body).catch((error) => {
       if (needsGstinError(error)) fetchCompany(v.company._id).then((c) => openGstinForm(c, true)).catch(() => {});
-      applyServerErrors(error, (field, e) => field !== 'gstin' && setError(remapItemField(field, rowIndexes), e));
+      applyServerErrors(error, (field, e) => field !== 'gstin' && setError(field === 'payment.amount' ? 'paidAmount' : remapItemField(field, rowIndexes), e));
     });
   });
 
@@ -547,7 +557,7 @@ function Editor({ purchase }) {
               subtitle="Pick a product, or type a new name: it is added to your catalogue when you save."
             />
             {/* With GST on the rows are wider than the card on smaller screens: they scroll sideways, header included. */}
-            <Box sx={{ overflowX: { md: gstEnabled ? 'auto' : 'visible' }, mx: { md: gstEnabled ? -0.5 : 0 }, px: { md: gstEnabled ? 0.5 : 0 }, pt: { md: gstEnabled ? 0.75 : 0 }, pb: { md: gstEnabled ? 1 : 0 } }}>
+            <Box sx={{ overflowX: { md: gstEnabled ? 'auto' : 'visible' }, mx: { md: gstEnabled ? -0.5 : 0 }, px: { md: gstEnabled ? 0.5 : 0 }, pt: { md: gstEnabled ? 0.75 : 0 }, pb: { md: gstEnabled ? 0.5 : 0 } }}>
               <Box sx={{ minWidth: { md: gstEnabled ? GST_GRID_MIN_WIDTH : 0 } }}>
                 <Box sx={{ display: { xs: 'none', md: 'grid' }, gridTemplateColumns: gstEnabled ? GST_ITEM_GRID : ITEM_GRID, gap: gstEnabled ? 1.25 : 1.5, px: 0, pb: 1, mb: 1.5, borderBottom: 1, borderColor: 'divider' }}>
                   {(gstEnabled ? GST_ITEM_HEADERS : ITEM_HEADERS).map((h, i, all) => {
@@ -564,11 +574,12 @@ function Editor({ purchase }) {
               </Box>
             </Box>
             {errors.items?.message && <Typography color="error" variant="body2" sx={{ mt: 1 }}>{errors.items.message}</Typography>}
-            <Button sx={{ mt: 2 }} startIcon={<Plus size={16} />} onClick={addRow}>Add another product</Button>
+            {/* Pulled into the card's padding: the button's own padding already spaces it. */}
+            <Button sx={{ mt: gstEnabled ? 0.25 : 1, mb: -1 }} startIcon={<Plus size={16} />} onClick={addRow}>Add another product</Button>
           </Card>
 
           <Card sx={{ p: cardPadding }}>
-            <TextField label="Notes" multiline minRows={2} {...register('notes')} error={Boolean(errors.notes)} helperText={errors.notes?.message} />
+            <TextField label="Notes" multiline rows={3} {...register('notes')} error={Boolean(errors.notes)} helperText={errors.notes?.message} />
           </Card>
         </Box>
 
@@ -603,7 +614,7 @@ function Editor({ purchase }) {
               )}
             />
             {gstEnabled && (
-              <Box sx={{ display: 'grid', gap: 1.5, mt: 1.5 }}>
+              <Box sx={{ display: 'grid', gap: 1.5, mt: 0.25 }}>
                 {gstinMissing ? (
                   <Alert
                     severity="warning"
@@ -638,59 +649,44 @@ function Editor({ purchase }) {
               <Typography variant="kpi" color="primary.main">{formatCurrency(total)}</Typography>
             </Box>
             {totals.rounding.hasPaise && <RoundOffBox control={control} rounding={totals.rounding} sx={{ mt: 1.5 }} />}
-            {isEdit && (
-              <Box sx={{ mt: 1.5, display: 'grid', gap: 0.75 }}>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <Typography variant="body2" color="text.secondary">Already paid</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{formatCurrency(purchase.paidAmount)}</Typography>
-                </Box>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <Typography variant="body2" color="text.secondary">Pending on this purchase after saving</Typography>
-                  <Typography variant="body2" sx={{ fontWeight: 600, color: total - purchase.paidAmount > 0 ? 'error.main' : 'inherit' }}>
-                    {formatCurrency(Math.max(0, total - purchase.paidAmount))}
-                  </Typography>
-                </Box>
-                {total < purchase.paidAmount && (
-                  <Alert severity="warning" variant="outlined">The total cannot be less than the amount already paid. Void a payment first.</Alert>
-                )}
-              </Box>
-            )}
           </Card>
 
-          {!isEdit && (
-            <Card sx={{ p: cardPadding }}>
-              <SectionHeader title="Payment" subtitle="Leave 0 to pay later from the company page." />
-              <Box sx={{ display: 'grid', gap: 1.5 }}>
-                <Stack direction={{ xs: 'column', sm: 'row', lg: 'column', xl: 'row' }} spacing={1.5}>
-                  <TextField
-                    label="Amount paid"
-                    type="number"
-                    fullWidth
-                    {...register('paidAmount')}
-                    error={Boolean(errors.paidAmount)}
-                    helperText={errors.paidAmount?.message}
-                    slotProps={{ input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> }, htmlInput: { step: 0.01, min: 0, inputMode: 'decimal' } }}
-                  />
-                  <Controller
-                    name="mode"
-                    control={control}
-                    render={({ field }) => (
-                      <TextField select label="Mode" fullWidth {...field}>
-                        {PAYMENT_MODES.map((m) => <MenuItem key={m} value={m}>{PAYMENT_MODE_LABELS[m]}</MenuItem>)}
-                      </TextField>
-                    )}
-                  />
-                </Stack>
-                {paid > 0 && mode !== 'cash' && (
-                  <TextField label="Reference (cheque / UTR no.)" {...register('reference')} error={Boolean(errors.reference)} helperText={errors.reference?.message} />
-                )}
-                <Box sx={{ display: 'grid', gap: 0.75, bgcolor: 'surface.muted', borderRadius: radius.md, p: 1.5 }}>
-                  <SummaryLine label="Paid now" value={formatCurrency(Math.min(paid, total))} />
-                  <SummaryLine label="Pending on this purchase" value={formatCurrency(Math.max(0, total - paid))} strong tone={total - paid > 0 ? 'error.main' : 'success.main'} />
-                </Box>
+          <Card sx={{ p: cardPadding }}>
+            <SectionHeader title="Payment" subtitle="Leave 0 to pay later from the company page." />
+            <Box sx={{ display: 'grid', gap: 1.5 }}>
+              {isEdit && total < alreadyPaid && (
+                <Alert severity="warning" variant="outlined">The total cannot be less than the amount already paid. Void a payment first.</Alert>
+              )}
+              <Stack direction={{ xs: 'column', sm: 'row', lg: 'column', xl: 'row' }} spacing={1.5}>
+                <TextField
+                  label="Amount paid"
+                  type="number"
+                  fullWidth
+                  {...register('paidAmount')}
+                  error={Boolean(errors.paidAmount)}
+                  helperText={errors.paidAmount?.message}
+                  slotProps={{ input: { startAdornment: <InputAdornment position="start">₹</InputAdornment> }, htmlInput: { step: 0.01, min: 0, inputMode: 'decimal' } }}
+                />
+                <Controller
+                  name="mode"
+                  control={control}
+                  render={({ field }) => (
+                    <TextField select label="Mode" fullWidth {...field}>
+                      {PAYMENT_MODES.map((m) => <MenuItem key={m} value={m}>{PAYMENT_MODE_LABELS[m]}</MenuItem>)}
+                    </TextField>
+                  )}
+                />
+              </Stack>
+              {paid > 0 && mode !== 'cash' && (
+                <TextField label="Reference (cheque / UTR no.)" {...register('reference')} error={Boolean(errors.reference)} helperText={errors.reference?.message} />
+              )}
+              <Box sx={{ display: 'grid', gap: 0.75, bgcolor: 'surface.muted', borderRadius: radius.md, p: 1.5 }}>
+                {isEdit && <SummaryLine label="Already paid" value={formatCurrency(alreadyPaid)} />}
+                <SummaryLine label="Paid now" value={formatCurrency(paidNow)} />
+                <SummaryLine label="Pending on this purchase" value={formatCurrency(pendingAfter)} strong tone={pendingAfter > 0 ? 'error.main' : 'success.main'} />
               </Box>
-            </Card>
-          )}
+            </Box>
+          </Card>
 
           <Alert severity="info" icon={<Info size={20} />} variant="outlined" sx={{ bgcolor: 'background.paper' }}>
             Saving adds the quantities to stock and updates each product&apos;s latest purchase cost. Selling prices are not changed.

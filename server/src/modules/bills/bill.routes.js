@@ -45,7 +45,7 @@ router.post(
   validate({ body: bulkIdsSchema }),
   asyncHandler(async (req, res) => {
     const restored = await service.restoreBills(req.body.ids, actorContext(req));
-    sendSuccess(res, { message: `${billsWord(restored)} restored as unpaid bills`, data: { restored } });
+    sendSuccess(res, { message: `${billsWord(restored)} restored`, data: { restored } });
   }),
 );
 
@@ -55,7 +55,7 @@ router.post(
   validate({ body: bulkIdsSchema }),
   asyncHandler(async (req, res) => {
     const deleted = await service.purgeBills(req.body.ids, actorContext(req));
-    sendSuccess(res, { message: `${billsWord(deleted)} permanently deleted`, data: { deleted } });
+    sendSuccess(res, { message: `${billsWord(deleted)} removed from the recycle bin`, data: { deleted } });
   }),
 );
 
@@ -65,7 +65,9 @@ router.post(
   validate({ params: billIdParam }),
   asyncHandler(async (req, res) => {
     const bill = await service.restoreBill(req.params.id, actorContext(req));
-    sendSuccess(res, { message: `Bill ${bill.billNo} restored as an unpaid bill`, data: bill });
+    // A retained bill comes back with its payments; a deleted one comes back unpaid.
+    const how = bill.paidAmount + bill.advanceApplied > 0 ? 'with its payments' : 'as an unpaid bill';
+    sendSuccess(res, { message: `Bill ${bill.billNo} restored ${how}`, data: bill });
   }),
 );
 
@@ -75,7 +77,9 @@ router.delete(
   validate({ params: billIdParam }),
   asyncHandler(async (req, res) => {
     const bill = await service.purgeBill(req.params.id, actorContext(req));
-    sendSuccess(res, { message: `Bill ${bill.billNo} permanently deleted` });
+    sendSuccess(res, {
+      message: bill.retainedAt ? `Bill ${bill.billNo} removed from the recycle bin; it stays in the books as a completed sale` : `Bill ${bill.billNo} permanently deleted`,
+    });
   }),
 );
 
@@ -181,7 +185,8 @@ router.delete(
   validate({ params: billIdParam, body: deleteBillSchema }),
   asyncHandler(async (req, res) => {
     const bill = await service.deleteBill(req.params.id, req.body ?? {}, actorContext(req));
-    sendSuccess(res, { message: `Bill ${bill.billNo} moved to the recycle bin`, data: bill });
+    const how = bill.retainedAt ? ' and retained as a completed sale' : '';
+    sendSuccess(res, { message: `Bill ${bill.billNo} moved to the recycle bin${how}`, data: bill });
   }),
 );
 

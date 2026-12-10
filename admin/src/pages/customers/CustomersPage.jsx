@@ -81,9 +81,9 @@ export default function CustomersPage() {
     { key: 'phone', label: 'Contact', render: (c) => formatPhone(c.phone), sx: { whiteSpace: 'nowrap' } },
     { key: 'bills', label: 'Bills', align: 'right', render: (c) => formatNumber(c.stats?.billCount) },
     { key: 'billed', label: 'Total billed', align: 'right', render: (c) => <Money value={c.stats?.totalBilled} strong /> },
-    { key: 'paid', label: 'Paid', align: 'right', render: (c) => <Money value={c.stats?.totalPaid} /> },
+    { key: 'paid', label: 'Total paid', align: 'right', render: (c) => <Money value={c.stats?.totalPaid} /> },
     { key: 'due', label: 'Total pending', align: 'right', render: (c) => <Money value={c.stats?.outstanding} tone="due" /> },
-    { key: 'advance', label: 'Advance', align: 'right', render: (c) => <Money value={c.advanceBalance} tone="credit" /> },
+    { key: 'advance', label: 'Total advance', align: 'right', render: (c) => <Money value={c.advanceBalance} tone="credit" /> },
     { key: 'last', label: 'Last bill', render: (c) => formatDate(c.lastBillAt), sx: { color: 'text.secondary', whiteSpace: 'nowrap' } },
   ];
 
@@ -121,7 +121,7 @@ export default function CustomersPage() {
         minWidth={960}
         toolbar={
           <ListToolbar>
-            <SearchField value={list.search} onSearch={list.setSearch} placeholder="Search name or contact number" sx={{ maxWidth: { md: 380 } }} />
+            <SearchField value={list.search} onSearch={list.setSearch} placeholder="Search name or contact number" sx={{ maxWidth: { md: 350 } }} />
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
               <TextField select size="small" label="Show" value={filter} onChange={(e) => setFilter(e.target.value)} sx={{ minWidth: 170, flex: 1 }}>
                 {FILTERS.map((f) => <MenuItem key={f.value} value={f.value}>{f.label}</MenuItem>)}

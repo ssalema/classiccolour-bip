@@ -5,7 +5,7 @@ import {
   Alert, Box, Button, Card, CircularProgress, Divider, Link, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   Typography,
 } from '@mui/material';
-import { ArchiveRestore, Banknote, Pencil, Printer, Trash2 } from 'lucide-react';
+import { History as RestoreIcon, Banknote, Pencil, Printer, Trash2 } from 'lucide-react';
 import { billApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { useApiMutation } from '../../hooks/useApiMutation';
@@ -14,7 +14,7 @@ import { usePermission } from '../../hooks/usePermission';
 import { formatCurrency, formatDate, formatDateTime, formatNumber, formatPhone, roundMoney } from '../../utils/format';
 import { ROUTES } from '../../config/constants';
 import { P } from '../../config/permissions';
-import { cardPadding, radius } from '../../theme/theme';
+import { cardPadding } from '../../theme/theme';
 import { PageHeader } from '../../components/common/PageHeader';
 import { DetailPageSkeleton } from '../../components/common/Skeletons';
 import { PageError } from '../../components/common/PageError';
@@ -50,8 +50,8 @@ function Row({ label, value, strong, tone }) {
 function ItemsCard({ bill }) {
   return (
     <Card>
-      <Box sx={{ p: cardPadding, pb: 0 }}>
-        <SectionHeader title="Items" subtitle={`${bill.items.length} ${bill.items.length === 1 ? 'item' : 'items'}`} />
+      <Box sx={{ px: cardPadding, pt: 1.5 }}>
+        <SectionHeader title="Items" subtitle={`${bill.items.length} ${bill.items.length === 1 ? 'item' : 'items'}`} sx={{ mb: 1 }} />
       </Box>
       <TableContainer>
         <Table size="small" aria-label="Bill items" sx={{ minWidth: 640 }}>
@@ -84,7 +84,7 @@ function ItemsCard({ bill }) {
           </TableBody>
         </Table>
       </TableContainer>
-      <Box sx={{ p: cardPadding, display: 'grid', gap: 0.75, maxWidth: { sm: 360 }, ml: 'auto' }}>
+      <Box sx={{ p: cardPadding, pt: 0.5, display: 'grid', gap: 0.75, maxWidth: { sm: 360 }, ml: 'auto' }}>
         <Row label="Subtotal" value={formatCurrency(bill.subtotal)} />
         {bill.itemDiscount > 0 && <Row label="Item discount" value={`− ${formatCurrency(bill.itemDiscount)}`} />}
         {bill.extraDiscount > 0 && <Row label="Extra discount" value={`− ${formatCurrency(bill.extraDiscount)}`} />}
@@ -98,24 +98,9 @@ function ItemsCard({ bill }) {
   );
 }
 
-/**
- * Splits the customer's total pending (stats.outstanding) into this bill, their other bills and the
- * opening balance, so a paid bill never looks like it still owes money. A binned bill is no longer
- * counted in the customer's total, so it adds nothing here.
- */
-function customerPendingBreakdown(bill) {
-  const account = bill.customerAccount;
-  if (!account) return null;
-  const total = roundMoney(account.stats?.outstanding ?? 0);
-  const thisBill = bill.deletedAt ? 0 : roundMoney(bill.balanceDue ?? 0);
-  const opening = roundMoney(account.openingDue ?? 0);
-  const otherBills = Math.max(0, roundMoney(total - thisBill - opening));
-  return { total, thisBill, opening, otherBills, advance: roundMoney(account.advanceBalance ?? 0) };
-}
-
 function PaymentSummary({ bill }) {
-  const split = customerPendingBreakdown(bill);
-  const deleted = Boolean(bill.deletedAt);
+  // Retained as a completed sale: what was still pending stopped being owed.
+  const cancelled = Boolean(bill.retainedAt) && bill.balanceDue > 0;
   return (
     <Card sx={{ p: cardPadding }}>
       <SectionHeader title="Payment" action={<PaymentStatusChip status={bill.paymentStatus} />} />
@@ -125,25 +110,12 @@ function PaymentSummary({ bill }) {
         {bill.advanceApplied > 0 && <Row label="Advance applied" value={formatCurrency(bill.advanceApplied)} />}
         <Divider sx={{ my: 0.5 }} />
         <Row
-          label="Pending on this bill"
+          label={cancelled ? 'Pending cancelled' : 'Pending on this bill'}
           value={formatCurrency(bill.balanceDue)}
           strong
-          tone={bill.balanceDue > 0 ? 'error.main' : 'success.main'}
+          tone={cancelled ? 'text.secondary' : bill.balanceDue > 0 ? 'error.main' : 'success.main'}
         />
       </Stack>
-      {split && (
-        <Box sx={{ mt: 2, p: 1.5, borderRadius: radius.md, bgcolor: 'surface.muted', display: 'grid', gap: 0.75 }}>
-          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.4 }}>
-            Customer account · all bills
-          </Typography>
-          {!deleted && <Row label="This bill" value={formatCurrency(split.thisBill)} />}
-          <Row label={deleted ? 'Bills' : 'Other bills'} value={formatCurrency(split.otherBills)} />
-          {split.opening > 0 && <Row label="Opening balance" value={formatCurrency(split.opening)} />}
-          <Divider sx={{ my: 0.25 }} />
-          <Row label="Customer total pending" value={formatCurrency(split.total)} strong tone={split.total > 0 ? 'error.main' : 'success.main'} />
-          <Row label="Customer advance" value={formatCurrency(split.advance)} tone={split.advance > 0 ? 'secondary.main' : undefined} />
-        </Box>
-      )}
     </Card>
   );
 }
@@ -178,7 +150,11 @@ export default function BillDetailPage() {
   if (error) return <PageError title="Bill" breadcrumbs={crumbs} error={error} onRetry={refetch} backTo={ROUTES.BILLS} backLabel="Back to bills" />;
   if (isLoading || !bill) return <DetailPageSkeleton />;
 
-  const deleted = Boolean(bill.deletedAt);
+  // Deleted, or retained as a completed sale: off the active list either way. Restorable only while in the bin.
+  const deleted = Boolean(bill.deletedAt || bill.retainedAt);
+  const restorable = Boolean(bill.deletedAt || bill.inBin);
+  const removedOn = formatDateTime(bill.deletedAt ?? bill.retainedAt);
+  const removedBy = bill.deletedByName ? ` by ${bill.deletedByName}` : '';
   const advance = bill.customerAccount?.advanceBalance ?? 0;
   const printing = actions.isBusy(bill, 'print');
 
@@ -239,13 +215,13 @@ export default function BillDetailPage() {
 
       {deleted && (
         <Alert
-          severity="warning"
+          severity={restorable ? 'warning' : 'info'}
           sx={{ mb: 2.5, alignItems: 'center' }}
-          action={can(P.BILLS_DELETE) && (
+          action={can(P.BILLS_DELETE) && restorable && (
             <Button
               color="inherit"
               size="small"
-              startIcon={restoreMutation.isPending ? <CircularProgress size={16} color="inherit" /> : <ArchiveRestore size={16} />}
+              startIcon={restoreMutation.isPending ? <CircularProgress size={16} color="inherit" /> : <RestoreIcon size={16} />}
               disabled={restoreMutation.isPending}
               onClick={() => restoreMutation.mutate()}
               sx={{ mr: 1 }}
@@ -254,7 +230,9 @@ export default function BillDetailPage() {
             </Button>
           )}
         >
-          In the recycle bin since {formatDateTime(bill.deletedAt)}{bill.deletedByName ? ` (deleted by ${bill.deletedByName})` : ''}.
+          {!bill.retainedAt && `In the recycle bin since ${removedOn}${bill.deletedByName ? ` (deleted by ${bill.deletedByName})` : ''}.`}
+          {bill.retainedAt && restorable && `Retained as a completed sale and in the recycle bin since ${removedOn}${removedBy}. Its payments stay as recorded.`}
+          {bill.retainedAt && !restorable && `Retained as a completed sale on ${removedOn}${removedBy}. It is off the bills list; its payments and sale stay in the books.`}
         </Alert>
       )}
 
@@ -262,7 +240,7 @@ export default function BillDetailPage() {
         <Stack spacing={2.5} sx={{ minWidth: 0 }}>
           <Card sx={{ p: cardPadding }}>
             <SectionHeader title="Bill details" action={<GstChip gst={bill.gst} />} />
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)' }, gap: 2 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)' }, columnGap: 2, rowGap: 1.25 }}>
               <Field label="Bill no.">{bill.billNo}</Field>
               <Field label="Date">{formatDate(bill.date)}</Field>
               <Field label="Customer">

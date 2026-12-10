@@ -22,8 +22,8 @@ const MAX_NUMBER_ATTEMPTS = 3;
 const LIST_FIELDS =
   'billNo date customer customerName customerPhone total paidAmount advanceApplied balanceDue paymentStatus paymentMode gst.enabled gst.percent createdByName updatedAt createdAt';
 
-// Live bills: a bill in the recycle bin has deletedAt set.
-const ACTIVE = { deletedAt: null };
+// Live bills: a deleted bill has deletedAt set, a bill retained as a completed sale has retainedAt set.
+const ACTIVE = { deletedAt: null, retainedAt: null };
 
 // Items & totals
 
@@ -166,7 +166,7 @@ export async function getBill(id) {
     Payment.find({ bill: bill._id }).sort({ date: -1, _id: -1 }).lean(),
     Customer.findById(bill.customer).select('name phone address gstin advanceBalance openingDue stats').lean(),
   ]);
-  return { ...bill, payments, customerAccount: customer };
+  return { ...bill, ...binState(bill), payments, customerAccount: customer };
 }
 
 export async function nextBillNumber(date = new Date()) {
@@ -597,17 +597,43 @@ export async function addBillPayment(id, { amount, mode, useAdvance, date = new 
 
 // Recycle bin
 
-const IN_BIN = { deletedAt: { $ne: null } };
-const BIN_FIELDS = `${LIST_FIELDS} deletedAt deletedByName`;
+const RETENTION_MS = BILL_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+const BIN_FIELDS = `${LIST_FIELDS} deletedAt retainedAt deletedByName`;
+const NOT_IN_BIN = 'Bill not found in the recycle bin';
 
 /**
- * Moves a bill to the recycle bin and settles its money: used advance goes back, cash paid is credited to advance or refunded.
- * Stock stays sold (the goods have left the shop).
+ * Bills in the recycle bin: deleted ones (the TTL index purges them after the retention period) and
+ * ones retained as completed sales within the same period (those are never purged; see the model).
+ */
+const inBin = () => ({
+  $or: [
+    { deletedAt: { $ne: null } },
+    { retainedAt: { $gte: new Date(Date.now() - RETENTION_MS) }, binClearedAt: null },
+  ],
+});
+
+/** Money settled on a bill: cash applied plus advance applied. A retained bill stays a sale for this much. */
+const settledOf = (bill) => roundMoney(bill.paidAmount + bill.advanceApplied);
+
+/** Where a bill stands with the bin, for the detail page and the bin list. */
+function binState(bill) {
+  const retained = Boolean(bill.retainedAt);
+  const binnedAt = bill.deletedAt ?? bill.retainedAt ?? null;
+  const expiresAt = binnedAt ? new Date(new Date(binnedAt).getTime() + RETENTION_MS) : null;
+  const inBinNow = Boolean(bill.deletedAt) || (retained && !bill.binClearedAt && expiresAt > new Date());
+  return { retained, binnedAt, expiresAt, inBin: inBinNow };
+}
+
+/**
+ * Moves a bill to the recycle bin. Stock stays sold either way (the goods have left the shop).
+ * - advance / cash: the money is settled: used advance goes back, cash paid is credited to advance or refunded.
+ * - retain: the sale stands. Payments stay exactly as recorded; only the unpaid part (if any) stops being owed.
  */
 export async function deleteBill(id, { refundTo, refundMode }, ctx) {
   const result = await runInTransaction(async (session) => {
     const bill = await Bill.findOne({ _id: id, ...ACTIVE }).session(session).lean();
     if (!bill) throw ApiError.notFound('Bill not found or already deleted');
+    if (refundTo === 'retain') return retainBill(bill, ctx, session);
 
     const at = new Date();
     const deleted = await Bill.findOneAndUpdate(
@@ -641,7 +667,7 @@ export async function deleteBill(id, { refundTo, refundMode }, ctx) {
       advance: roundMoney(bill.advanceApplied + (toAdvance ? bill.paidAmount : 0)),
       billCount: -1,
       totalBilled: -bill.total,
-      totalPaid: -roundMoney(bill.paidAmount + bill.advanceApplied),
+      totalPaid: -settledOf(bill),
       outstanding: -bill.balanceDue,
     }, session);
 
@@ -656,28 +682,78 @@ export async function deleteBill(id, { refundTo, refundMode }, ctx) {
   });
 
   invalidateCache(TAGS.SALES);
-  logger.info('Bill deleted', { billNo: result.billNo });
+  logger.info('Bill deleted', { billNo: result.billNo, retained: Boolean(result.retainedAt) });
   return result;
 }
 
-export async function listDeletedBills({ page, limit, search }) {
-  const filter = { ...IN_BIN, ...searchFilter(search) };
-  const [rows, total] = await Promise.all([
-    Bill.find(filter).sort({ deletedAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).select(BIN_FIELDS).lean(),
-    Bill.countDocuments(filter),
-  ]);
-  const retentionMs = BILL_RETENTION_DAYS * 24 * 60 * 60 * 1000;
-  const data = rows.map((row) => ({ ...row, expiresAt: new Date(row.deletedAt.getTime() + retentionMs) }));
-  return { data, meta: buildPaginationMeta({ page, limit, total }) };
+/**
+ * Retains a fully paid bill as a completed sale (in deleteBill's transaction). No ledger rows
+ * are written: the original payments keep their date, amount and method, and the advance used stays
+ * used. The sale now counts for what was settled; the unpaid part leaves the customer's balance.
+ * The history entry records the settled amount, so ledgers can rebuild the bill's value over time.
+ */
+async function retainBill(bill, ctx, session) {
+  const settled = settledOf(bill);
+  if (settled <= 0) throw ApiError.badRequest('Nothing was paid on this bill, so there is no completed sale to retain.');
+  if (bill.balanceDue > 0) throw ApiError.badRequest('Only a fully paid bill can be retained as a completed sale.');
+
+  const at = new Date();
+  const retained = await Bill.findOneAndUpdate(
+    { _id: bill._id, ...ACTIVE, paidAmount: bill.paidAmount, advanceApplied: bill.advanceApplied },
+    {
+      $set: { retainedAt: at, binClearedAt: null, deletedBy: ctx.user.id, deletedByName: ctx.user.name },
+      $push: {
+        history: {
+          at, by: ctx.user.id, byName: ctx.user.name, action: 'delete', note: 'Retained as a completed sale',
+          changes: [{ field: 'retained', label: 'Sale amount', from: bill.total, to: settled }],
+        },
+      },
+    },
+    { returnDocument: 'after', timestamps: false, session },
+  ).lean();
+  if (!retained) throw ApiError.conflict('This bill changed while it was being deleted. Please reload and try again.');
+
+  // Only the unpaid part comes off: what was settled stays billed and paid.
+  await adjustCustomer(bill.customer, { billCount: -1, totalBilled: -bill.balanceDue, outstanding: -bill.balanceDue }, session);
+
+  await audit(ctx, {
+    action: 'bill.delete',
+    entity: 'Bill',
+    entityId: bill._id,
+    label: bill.billNo,
+    summary: `Moved to the recycle bin · retained as a completed sale of ₹${settled}${bill.balanceDue > 0 ? ` · ₹${bill.balanceDue} pending cancelled` : ''}`,
+  }, session);
+  return retained;
 }
 
+export async function listDeletedBills({ page, limit, search }) {
+  const filter = { $and: [inBin(), searchFilter(search)] };
+  const project = Object.fromEntries(BIN_FIELDS.split(' ').map((f) => [f, 1]));
+  const [rows, total] = await Promise.all([
+    Bill.aggregate([
+      { $match: filter },
+      { $addFields: { binnedAt: { $ifNull: ['$deletedAt', '$retainedAt'] } } },
+      { $sort: { binnedAt: -1, _id: -1 } },
+      { $skip: (page - 1) * limit },
+      { $limit: limit },
+      { $project: { ...project, binnedAt: 1 } },
+    ]),
+    Bill.countDocuments(filter),
+  ]);
+  return { data: rows.map((row) => ({ ...row, ...binState(row) })), meta: buildPaginationMeta({ page, limit, total }) };
+}
+
+const BIN_ROW_FIELDS = 'billNo customer total paidAmount advanceApplied balanceDue retainedAt';
+
 /**
- * Restores one binned bill (in the caller's transaction). Money was settled on delete, so it comes back
- * unpaid for its full total; stock is untouched.
+ * Restores one binned bill (in the caller's transaction); stock is untouched either way.
+ * - Deleted: money was settled on delete, so it comes back unpaid for its full total.
+ * - Retained: payments were never touched, so it comes back exactly as it was, still owing its unpaid part.
  */
 async function reviveBill(bill, ctx, at, session) {
+  if (bill.retainedAt) return reviveRetained(bill, ctx, at, session);
   const revived = await Bill.findOneAndUpdate(
-    { _id: bill._id, ...IN_BIN },
+    { _id: bill._id, deletedAt: { $ne: null } },
     {
       $set: {
         deletedAt: null,
@@ -698,11 +774,31 @@ async function reviveBill(bill, ctx, at, session) {
   return revived;
 }
 
-/** Takes a bill out of the bin; it comes back unpaid (see reviveBill). */
+async function reviveRetained(bill, ctx, at, session) {
+  const revived = await Bill.findOneAndUpdate(
+    { _id: bill._id, deletedAt: null, retainedAt: bill.retainedAt, binClearedAt: null },
+    {
+      $set: { retainedAt: null, deletedBy: null, deletedByName: '' },
+      $push: {
+        history: {
+          at, by: ctx.user.id, byName: ctx.user.name, action: 'restore', note: 'Payments kept as they were',
+          changes: [{ field: 'retained', label: 'Sale amount', from: settledOf(bill), to: bill.total }],
+        },
+      },
+    },
+    { returnDocument: 'after', timestamps: false, session },
+  ).lean();
+  if (!revived) return null;
+  await adjustCustomer(bill.customer, { billCount: 1, totalBilled: bill.balanceDue, outstanding: bill.balanceDue }, session);
+  await audit(ctx, { action: 'bill.restore', entity: 'Bill', entityId: bill._id, label: bill.billNo, summary: 'Restored from the recycle bin with its payments as they were' }, session);
+  return revived;
+}
+
+/** Takes a bill out of the bin (see reviveBill). */
 export async function restoreBill(id, ctx) {
   const bill = await runInTransaction(async (session) => {
-    const current = await Bill.findOne({ _id: id, ...IN_BIN }).select('billNo customer total').session(session).lean();
-    if (!current) throw ApiError.notFound('Bill not found in the recycle bin');
+    const current = await Bill.findOne({ _id: id, ...inBin() }).select(BIN_ROW_FIELDS).session(session).lean();
+    if (!current) throw ApiError.notFound(NOT_IN_BIN);
     const revived = await reviveBill(current, ctx, new Date(), session);
     if (!revived) throw ApiError.conflict('This bill changed while it was being restored. Please reload and try again.');
     return revived;
@@ -711,19 +807,42 @@ export async function restoreBill(id, ctx) {
   return bill;
 }
 
-/** Removes a binned bill for good. Its ledger and stock rows stay, so customer statements still add up. */
-export async function purgeBill(id, ctx) {
-  const bill = await Bill.findOneAndDelete({ _id: id, ...IN_BIN }).select('billNo').lean();
-  if (!bill) throw ApiError.notFound('Bill not found in the recycle bin');
-  await audit(ctx, { action: 'bill.purge', entity: 'Bill', entityId: bill._id, label: bill.billNo, summary: 'Deleted permanently' });
+/**
+ * Takes bills out of the bin for good. A deleted bill is removed; its ledger and stock rows stay and
+ * net to nothing, so statements still add up. A retained bill is a completed sale its payments
+ * depend on, so it is only hidden: it stays in the ledgers and reports.
+ */
+async function clearFromBin(rows, ctx) {
+  const retained = rows.filter((r) => r.retainedAt).map((r) => r._id);
+  const deleted = rows.filter((r) => !r.retainedAt).map((r) => r._id);
+  const [gone, hidden] = await Promise.all([
+    deleted.length ? Bill.deleteMany({ _id: { $in: deleted }, deletedAt: { $ne: null } }) : { deletedCount: 0 },
+    retained.length
+      ? Bill.updateMany({ _id: { $in: retained }, deletedAt: null, retainedAt: { $ne: null }, binClearedAt: null }, { $set: { binClearedAt: new Date() } }, { timestamps: false })
+      : { modifiedCount: 0 },
+  ]);
+  await auditMany(ctx, rows.map((row) => ({
+    action: 'bill.purge',
+    entity: 'Bill',
+    entityId: row._id,
+    label: row.billNo,
+    summary: row.retainedAt ? 'Removed from the recycle bin · kept in the books as a completed sale' : 'Deleted permanently',
+  })));
   invalidateCache(TAGS.SALES);
+  return gone.deletedCount + hidden.modifiedCount;
+}
+
+export async function purgeBill(id, ctx) {
+  const bill = await Bill.findOne({ _id: id, ...inBin() }).select('billNo retainedAt').lean();
+  if (!bill) throw ApiError.notFound(NOT_IN_BIN);
+  if (!(await clearFromBin([bill], ctx))) throw ApiError.conflict('This bill changed while it was being deleted. Please reload and try again.');
   return bill;
 }
 
 /** Restores several binned bills; ids no longer in the bin are skipped. Returns how many came back. */
 export async function restoreBills(ids, ctx) {
   const count = await runInTransaction(async (session) => {
-    const rows = await Bill.find({ _id: { $in: ids }, ...IN_BIN }).select('billNo customer total').session(session).lean();
+    const rows = await Bill.find({ _id: { $in: ids }, ...inBin() }).select(BIN_ROW_FIELDS).session(session).lean();
     if (!rows.length) throw ApiError.notFound('None of these bills are in the recycle bin');
     const at = new Date();
     let restored = 0;
@@ -734,12 +853,9 @@ export async function restoreBills(ids, ctx) {
   return count;
 }
 
-/** Permanently deletes several binned bills; ids no longer in the bin are skipped. Returns how many went. */
+/** Clears several binned bills for good (see clearFromBin); ids no longer in the bin are skipped. */
 export async function purgeBills(ids, ctx) {
-  const rows = await Bill.find({ _id: { $in: ids }, ...IN_BIN }).select('billNo').lean();
+  const rows = await Bill.find({ _id: { $in: ids }, ...inBin() }).select('billNo retainedAt').lean();
   if (!rows.length) throw ApiError.notFound('None of these bills are in the recycle bin');
-  const { deletedCount } = await Bill.deleteMany({ _id: { $in: rows.map((r) => r._id) }, ...IN_BIN });
-  await auditMany(ctx, rows.map((row) => ({ action: 'bill.purge', entity: 'Bill', entityId: row._id, label: row.billNo, summary: 'Deleted permanently' })));
-  invalidateCache(TAGS.SALES);
-  return deletedCount;
+  return clearFromBin(rows, ctx);
 }

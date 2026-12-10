@@ -59,8 +59,8 @@ function ItemsCard({ purchase }) {
   const pct = (p) => `${formatNumber(p)}%`;
   return (
     <Card>
-      <Box sx={{ p: cardPadding, pb: 0 }}>
-        <SectionHeader title="Items" subtitle={`${formatNumber(purchase.items.length)} product${purchase.items.length === 1 ? '' : 's'}`} />
+      <Box sx={{ px: cardPadding, pt: 1.5 }}>
+        <SectionHeader title="Items" subtitle={`${formatNumber(purchase.items.length)} product${purchase.items.length === 1 ? '' : 's'}`} sx={{ mb: 1 }} />
       </Box>
       <TableContainer>
         <Table size="small" aria-label="Purchase items" sx={{ minWidth: itemWise ? 820 : 480 }}>
@@ -110,7 +110,7 @@ function ItemsCard({ purchase }) {
           </TableBody>
         </Table>
       </TableContainer>
-      <Box sx={{ p: cardPadding, display: 'flex', justifyContent: 'flex-end' }}>
+      <Box sx={{ p: cardPadding, pt: 0.5, display: 'flex', justifyContent: 'flex-end' }}>
         <Box sx={{ width: { xs: '100%', sm: 320 } }}>
           {(purchase.discount > 0 || gst || purchase.roundOff) && (
             <>
@@ -215,7 +215,6 @@ export default function PurchaseDetailPage() {
       <PageHeader
         breadcrumbs={[{ label: 'Purchases', to: ROUTES.PURCHASES }, { label: purchase.purchaseNo }]}
         title={purchase.purchaseNo}
-        subtitle={`${purchase.companyName} · ${formatDate(purchase.date)}`}
         actions={canManage && (
           <>
             {purchase.balanceDue > 0 && (

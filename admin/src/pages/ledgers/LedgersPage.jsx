@@ -380,7 +380,7 @@ export default function LedgersPage() {
       {/* Another ledger type starts over: clean filters, nothing shown until asked. */}
       <LedgerTypePicker catalog={catalogQuery.data} value={type} onChange={(t) => t !== type && update({ type: t, show: '' })} />
 
-      <Card sx={{ p: cardPadding, mb: 3 }}>
+      <Card sx={{ p: cardPadding, mb: 2 }}>
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', justifyContent: 'space-between', mb: 2, flexWrap: 'wrap' }}>
           <Box sx={{ minWidth: 0, flex: '1 1 300px' }}>
             <Typography variant="subtitle1" component="h2">{ledger?.label ?? <Skeleton width={160} />}</Typography>

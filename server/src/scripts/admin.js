@@ -8,6 +8,7 @@ import { connectDatabase, disconnectDatabase } from '../config/db.js';
 import { User } from '../models/User.js';
 import { RefreshToken } from '../models/RefreshToken.js';
 import { clearAccountLoginLimit } from '../middlewares/rateLimiters.js';
+import { weaknessOf } from '../utils/weakPassword.js';
 import { email as emailRule, fullName as fullNameRule, password as passwordRule, username as usernameRule } from '../modules/auth/auth.validation.js';
 
 const [command, usernameArg] = process.argv.slice(2);
@@ -34,16 +35,19 @@ function check(rule, value) {
   return result.data;
 }
 
-function validatePassword(value, username) {
+/** `account` is the email and full name, so a password built from them is refused too. */
+function validatePassword(value, username, account = {}) {
   const password = check(passwordRule, value);
   if (password.toLowerCase().includes(username)) throw new CliError('Password must not contain the username');
+  const weakness = weaknessOf(password, account);
+  if (weakness) throw new CliError(weakness);
   return password;
 }
 
-async function readPassword(username) {
+async function readPassword(username, account) {
   if (process.env.ADMIN_PASSWORD) {
     console.warn('⚠️  Using ADMIN_PASSWORD from the environment. Remove it once this command is done.');
-    return validatePassword(process.env.ADMIN_PASSWORD, username);
+    return validatePassword(process.env.ADMIN_PASSWORD, username, account);
   }
   if (!process.stdin.isTTY) {
     throw new CliError(
@@ -51,9 +55,9 @@ async function readPassword(username) {
         'or set ADMIN_PASSWORD for this one command.',
     );
   }
-  console.log('Password: at least 10 characters, with a letter and a number, not a common password.');
+  console.log('Password: at least 8 characters, with a lowercase letter, an uppercase letter and a number.');
   const first = await ask('New password (hidden): ', { hidden: true });
-  const password = validatePassword(first, username);
+  const password = validatePassword(first, username, account);
   const again = await ask('Repeat password: ', { hidden: true });
   if (again !== password) throw new CliError('Passwords do not match');
   return password;
@@ -90,7 +94,7 @@ async function createOwner() {
   const email = await readEmail();
   const username = await readUsername('owner');
   const fullName = await readFullName();
-  const password = await readPassword(username);
+  const password = await readPassword(username, { email, name: fullName });
   try {
     await User.create({ username, email, fullName, password });
   } catch (err) {
@@ -119,7 +123,7 @@ async function resetPassword() {
   const loginId = user.email || username;
 
   console.log(`Resetting the password for "${loginId}".`);
-  const password = await readPassword(username);
+  const password = await readPassword(username, { email: user.email, name: user.fullName });
   if (await user.comparePassword(password)) throw new CliError('New password must be different from the current one');
 
   // Saving sets passwordChangedAt, which also rejects access tokens issued before now.

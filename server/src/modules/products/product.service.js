@@ -11,7 +11,7 @@ import { buildPaginationMeta, searchWords, sortSpec, wordPrefixFilter } from '..
 import { assertStorageEnabled, destroyImage, uploadImage } from '../../utils/cloudinaryAssets.js';
 import { runInTransaction, runOnceInTransaction, isDuplicateKey } from '../../services/transaction.js';
 import { applyStockChanges, formatQty } from '../../services/inventory.js';
-import { audit, createdByFields } from '../../services/audit.js';
+import { audit, auditMany, createdByFields } from '../../services/audit.js';
 import { cached, invalidateCache, TAGS } from '../../services/cache.js';
 
 const LIST_FIELDS = 'name stock stockLevel lowStockThreshold purchasePrice sellingPrice gstPercent image isActive lastPurchaseAt createdAt updatedAt';
@@ -113,6 +113,86 @@ export async function createProduct({ openingStock, ...body }, ctx) {
     if (isDuplicateKey(err, 'name')) throw nameTaken();
     throw err;
   }
+}
+
+/** Name key matching the unique index (case-insensitive), with spacing tidied. */
+const nameKey = (name) => String(name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** Which of these names are already in the catalogue, as name keys. */
+async function takenNames(names) {
+  const rows = await Product.find({ name: { $in: names } }).collation({ locale: 'en', strength: 2 }).select('name').lean();
+  return new Set(rows.map((p) => nameKey(p.name)));
+}
+
+/** Splits sheet rows into ones that can be added and ones that cannot (with the reason). */
+async function screenBulkRows(rows) {
+  const taken = await takenNames(rows.map((r) => r.name));
+  const seen = new Set();
+  return rows.map((row) => {
+    const key = nameKey(row.name);
+    if (taken.has(key)) return { row, reason: 'A product with this name already exists' };
+    if (seen.has(key)) return { row, reason: 'Listed more than once in this sheet' };
+    seen.add(key);
+    return { row, reason: '' };
+  });
+}
+
+/** Bulk upload check: whether each sheet name can be added. Saves nothing. */
+export async function previewBulkProducts(names) {
+  const screened = await screenBulkRows(names.map((name) => ({ name })));
+  return screened.map(({ row, reason }) => ({ name: row.name, available: !reason, reason }));
+}
+
+/**
+ * Bulk upload: adds new products with opening stock (qty) and selling price (rate) in one
+ * transaction. Names already in the catalogue are skipped, never overwritten.
+ */
+export async function bulkCreateProducts(items, ctx) {
+  const screened = await screenBulkRows(items);
+  const skipped = screened.filter((s) => s.reason).map(({ row, reason }) => ({ name: row.name, reason }));
+  const accepted = screened.filter((s) => !s.reason).map((s) => s.row);
+  if (!accepted.length) return { created: 0, skipped };
+
+  try {
+    await runInTransaction(async (session) => {
+      const docs = await Product.insertMany(
+        accepted.map((item) => ({
+          name: item.name,
+          nameWords: searchWords(item.name),
+          sellingPrice: item.rate,
+          stock: 0,
+          stockLevel: STOCK_LEVEL.OUT,
+          ...createdByFields(ctx),
+        })),
+        { session },
+      );
+      const opening = docs
+        .map((doc, i) => ({ product: doc._id, qty: accepted[i].qty, unitCost: null }))
+        .filter((c) => c.qty > 0);
+      if (opening.length) await applyStockChanges(opening, { type: 'opening', note: 'Opening stock (bulk upload)', ctx }, session);
+
+      const prices = docs
+        .filter((doc) => doc.sellingPrice > 0)
+        .map((doc) => ({ product: doc._id, field: 'sellingPrice', from: 0, to: doc.sellingPrice, source: 'manual', by: ctx.user?.id, byName: ctx.user?.name ?? '' }));
+      if (prices.length) await PriceHistory.insertMany(prices, { session });
+
+      await auditMany(ctx, docs.map((doc, i) => ({
+        action: 'product.create',
+        entity: 'Product',
+        entityId: doc._id,
+        label: doc.name,
+        summary: `Bulk upload${accepted[i].qty ? ` · opening stock ${formatQty(accepted[i].qty)}` : ''}`,
+      })), session);
+    });
+  } catch (err) {
+    // insertMany's bulk error may not name the key; name is the only unique field here.
+    if (isDuplicateKey(err)) {
+      throw ApiError.conflict('A product with one of these names was added while you were reviewing. Upload the sheet again to recheck it.');
+    }
+    throw err;
+  }
+  invalidateCache(TAGS.STOCK);
+  return { created: accepted.length, skipped };
 }
 
 /**

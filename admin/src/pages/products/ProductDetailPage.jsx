@@ -229,11 +229,6 @@ export default function ProductDetailPage() {
             {can(P.STOCK_ADJUST) && (
               <Button variant="contained" startIcon={<SlidersHorizontal size={18} />} onClick={() => setAdjustOpen(true)}>Adjust stock</Button>
             )}
-            {can(P.LEDGERS_VIEW) && (
-              <Button variant="outlined" startIcon={<BookOpenText size={18} />} component={RouterLink} to={ROUTES.ledgerFor('stock', id)}>
-                Stock ledger
-              </Button>
-            )}
             {canManage && (
               <ActionIconButton title="More actions" size="md" aria-haspopup="menu" aria-expanded={menuAnchor ? 'true' : undefined} onClick={(e) => setMenuAnchor(e.currentTarget)}>
                 <EllipsisVertical size={18} />

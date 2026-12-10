@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Avatar, Box, Button, Card, Chip, Divider, Link, MenuItem, Tab, Tabs, TextField, Typography } from '@mui/material';
-import { Banknote, BookOpenText, CircleDollarSign, HandCoins, Pencil, Plus, RotateCcw, ShoppingCart, Trash2, Wallet } from 'lucide-react';
+import { Banknote, CircleDollarSign, HandCoins, Pencil, Plus, RotateCcw, ShoppingCart, Trash2, Wallet } from 'lucide-react';
 import { companyApi, purchaseApi } from '../../api/services';
 import { queryKeys } from '../../api/queryKeys';
 import { PageHeader } from '../../components/common/PageHeader';
@@ -97,7 +97,7 @@ function PurchasesTab({ companyId, range, periodFiltered, resetPeriod }) {
         minWidth={canManage ? 960 : 860}
         toolbar={
           <ListToolbar>
-            <SearchField value={list.search} onSearch={(search) => list.setFilter({ search })} placeholder="Purchase no., invoice no. or product" sx={{ maxWidth: { md: 380 } }} />
+            <SearchField value={list.search} onSearch={(search) => list.setFilter({ search })} placeholder="Purchase no., invoice no. or product" sx={{ maxWidth: { md: 350 } }} />
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
               <FilterSelect label="Status" value={list.status} options={PURCHASE_STATUS_FILTERS} onChange={(status) => list.setFilter({ status })} />
               {filtered && <ResetFiltersButton onClick={reset} />}
@@ -164,7 +164,7 @@ function PaymentsTab({ companyId, range, periodFiltered, resetPeriod }) {
       minWidth={820}
       toolbar={
         <ListToolbar>
-          <SearchField value={list.search} onSearch={(search) => list.setFilter({ search })} placeholder="Purchase no., invoice no. or reference" sx={{ maxWidth: { md: 380 } }} />
+          <SearchField value={list.search} onSearch={(search) => list.setFilter({ search })} placeholder="Purchase no., invoice no. or reference" sx={{ maxWidth: { md: 350 } }} />
           <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
             <FilterSelect label="Mode" value={list.mode} options={MODE_FILTERS} onChange={(mode) => list.setFilter({ mode })} />
             <FilterSelect label="Status" value={list.status} options={PAYMENT_STATUS_FILTERS} onChange={(status) => list.setFilter({ status })} />
@@ -229,11 +229,6 @@ export default function CompanyDetailPage() {
                 Record payment
               </Button>
             )}
-            {can(P.LEDGERS_VIEW) && (
-              <Button variant="outlined" startIcon={<BookOpenText size={18} />} component={RouterLink} to={ROUTES.ledgerFor('supplier', id)}>
-                Ledger
-              </Button>
-            )}
             {canManage && (
               <MoreActionsMenu
                 ariaLabel={`More actions for ${company.name}`}
@@ -248,23 +243,18 @@ export default function CompanyDetailPage() {
         }
       />
 
-      <Card sx={{ p: cardPadding, mb: 3 }}>
+      <Card sx={{ p: cardPadding, mb: 2 }}>
         <Box sx={{ display: 'flex', gap: { xs: 2, md: 3 }, flexWrap: 'wrap', alignItems: 'center' }}>
           <Avatar variant="rounded" sx={{ width: 52, height: 52, bgcolor: 'secondary.main', fontWeight: 700 }}>{initials(company?.name)}</Avatar>
           <Typography variant="h6" component="h1" sx={{ fontWeight: 700, lineHeight: 1.25, minWidth: 0, overflowWrap: 'anywhere' }}>{company.name}</Typography>
           <Divider orientation="vertical" flexItem sx={{ display: { xs: 'none', md: 'block' } }} />
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', md: 'repeat(2, minmax(0, auto))' }, columnGap: { xs: 2.5, md: 5 }, rowGap: 2, flex: 1 }}>
-            {[
-              ['GSTIN', company?.gstin],
-              ['Last purchase', company?.lastPurchaseAt && formatDate(company.lastPurchaseAt)],
-            ].map(([label, value]) => (
-              <Field key={label} label={label}>{value || EMPTY_VALUE}</Field>
-            ))}
+          <Box sx={{ flex: 1 }}>
+            <Field label="GSTIN">{company?.gstin || EMPTY_VALUE}</Field>
           </Box>
         </Box>
       </Card>
 
-      <Box sx={{ display: 'grid', gap: { xs: 1.5, sm: 2 }, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, mb: 3 }}>
+      <Box sx={{ display: 'grid', gap: { xs: 1.5, sm: 2 }, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, mb: 2 }}>
         <StatCard label="Purchases" value={formatNumber(stats.purchaseCount)} icon={ShoppingCart} />
         <StatCard label="Total purchased" value={formatCurrency(stats.totalPurchased)} icon={Wallet} tone="secondary" />
         <StatCard label="Paid" value={formatCurrency(stats.totalPaid)} icon={CircleDollarSign} tone="success" />

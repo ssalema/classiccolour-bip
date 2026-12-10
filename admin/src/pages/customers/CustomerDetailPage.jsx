@@ -5,7 +5,7 @@ import {
   Avatar, Box, Button, Card, Divider, Link, ListItemIcon, Menu, MenuItem, Tab, Tabs, TextField, Typography,
 } from '@mui/material';
 import {
-  Banknote, BookOpenText, CircleDollarSign, EllipsisVertical, HandCoins, Pencil, Plus, ReceiptText, RotateCcw, Trash2, Undo2, Wallet,
+  Banknote, CircleDollarSign, EllipsisVertical, HandCoins, Pencil, Plus, ReceiptText, RotateCcw, Trash2, Undo2, Wallet,
   WalletCards,
 } from 'lucide-react';
 import { billApi, customerApi } from '../../api/services';
@@ -100,7 +100,7 @@ function BillsTab({ customerId }) {
         minWidth={900}
         toolbar={
           <ListToolbar>
-            <SearchField value={list.search} onSearch={(search) => list.setFilter({ search })} placeholder="Bill no." sx={{ maxWidth: { md: 380 } }} />
+            <SearchField value={list.search} onSearch={(search) => list.setFilter({ search })} placeholder="Bill no." sx={{ maxWidth: { md: 350 } }} />
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
               <FilterSelect label="Status" value={list.status} options={BILL_STATUS_FILTERS} onChange={(status) => list.setFilter({ status })} />
               {list.isFiltered && <ResetFiltersButton onClick={list.reset} />}
@@ -167,7 +167,7 @@ function LedgerTab({ customerId }) {
       minWidth={900}
       toolbar={
         <ListToolbar>
-          <SearchField value={list.search} onSearch={(search) => list.setFilter({ search })} placeholder="Bill no. or note" sx={{ maxWidth: { md: 380 } }} />
+          <SearchField value={list.search} onSearch={(search) => list.setFilter({ search })} placeholder="Bill no. or note" sx={{ maxWidth: { md: 350 } }} />
           <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
             <FilterSelect label="Entry" value={list.kind} options={LEDGER_KIND_FILTERS} onChange={(kind) => list.setFilter({ kind })} />
             <FilterSelect label="Mode" value={list.mode} options={LEDGER_MODE_FILTERS} onChange={(mode) => list.setFilter({ mode })} />
@@ -238,11 +238,6 @@ export default function CustomerDetailPage() {
                 Record payment
               </Button>
             )}
-            {can(P.LEDGERS_VIEW) && (
-              <Button variant="outlined" startIcon={<BookOpenText size={18} />} component={RouterLink} to={ROUTES.ledgerFor('customer', id)}>
-                Ledger
-              </Button>
-            )}
             {(canPay || canManage) && (
               <ActionIconButton title="More actions" size="md" aria-haspopup="menu" aria-expanded={menuAnchor ? 'true' : undefined} onClick={(e) => setMenuAnchor(e.currentTarget)} disabled={!customer}>
                 <EllipsisVertical size={18} />
@@ -276,7 +271,7 @@ export default function CustomerDetailPage() {
         )}
       </Menu>
 
-      <Card sx={{ p: cardPadding, mb: 3 }}>
+      <Card sx={{ p: cardPadding, mb: 2 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 2, md: 3 }, flexWrap: 'wrap' }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0, flex: '1 1 260px' }}>
             <Avatar sx={{ width: 52, height: 52, bgcolor: 'primary.main', fontWeight: 700 }}>{initials(customer?.name)}</Avatar>
@@ -304,7 +299,7 @@ export default function CustomerDetailPage() {
         </Box>
       </Card>
 
-      <Box sx={{ display: 'grid', gap: { xs: 1.5, sm: 2 }, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, mb: 3 }}>
+      <Box sx={{ display: 'grid', gap: { xs: 1.5, sm: 2 }, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, mb: 2 }}>
         <StatCard label="Total billed" value={formatCurrency(stats.totalBilled)} icon={ReceiptText} />
         <StatCard label="Total paid" value={formatCurrency(stats.totalPaid)} icon={CircleDollarSign} tone="success" />
         <StatCard label="Total pending" value={formatCurrency(outstanding)} icon={HandCoins} tone="error" helper={pendingHelper} />

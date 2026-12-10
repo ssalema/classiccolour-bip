@@ -56,7 +56,9 @@ export function KpiRow({ items, loading }) {
   const isPhone = useMediaQuery(theme.breakpoints.down('sm'));
   if (isPhone) {
     return (
-      <Box sx={{ mb: 2, mx: -2, '& .swiper': { px: 2 } }}>
+      // Swiper's wrapper is content-box and CssBaseline makes children inherit box-sizing, so the
+      // card's height:100% would leave out its padding and border and get clipped. Restore border-box.
+      <Box sx={{ mb: 2, mx: -2, '& .swiper': { px: 2 }, '& .swiper-slide': { boxSizing: 'border-box' } }}>
         <Swiper modules={[FreeMode]} freeMode slidesPerView={1.25} spaceBetween={12}>
           {items.map((item) => (
             <SwiperSlide key={item.label} style={{ height: 'auto' }}>

@@ -18,11 +18,6 @@ export function StatCard({ label, value, helper, icon: Icon, tone = 'primary', l
               {value}
             </Typography>
           )}
-          {helper && (
-            <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }} noWrap>
-              {loading ? <Skeleton width={90} /> : helper}
-            </Typography>
-          )}
         </Box>
         {Icon && (
           <Box
@@ -41,6 +36,24 @@ export function StatCard({ label, value, helper, icon: Icon, tone = 'primary', l
           </Box>
         )}
       </Box>
+      {/* Helper spans the full card width (not squeezed beside the icon) and wraps to 2 lines max. */}
+      {helper && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          title={typeof helper === 'string' ? helper : undefined}
+          sx={{
+            mt: 0.5,
+            display: '-webkit-box',
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: 'vertical',
+            overflow: 'hidden',
+            lineHeight: 1.4,
+          }}
+        >
+          {loading ? <Skeleton width={90} /> : helper}
+        </Typography>
+      )}
     </Card>
   );
 }
@@ -55,7 +68,7 @@ export function StatGrid({ children, columns = 4 }) {
         gridTemplateColumns: columns === 5
           ? { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)', lg: 'repeat(5, minmax(0, 1fr))' }
           : { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' },
-        mb: 3,
+        mb: 2,
       }}
     >
       {children}

@@ -115,7 +115,7 @@ export function BillingPrintSettings({ settings }) {
               <Typography variant="body2" sx={{ fontWeight: 600 }}>{formatNumber(numbering.billsThisYear ?? 0)} bills so far</Typography>
             </Box>
           </Box>
-          <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+          <Box sx={{ display: 'grid', columnGap: 2.5, rowGap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
             <TextField
               label="Prefix"
               error={Boolean(errors.billing?.prefix)}
@@ -158,7 +158,7 @@ export function BillingPrintSettings({ settings }) {
             </Alert>
           )}
           <Divider sx={{ my: 2.5 }} />
-          <Box sx={{ display: 'grid', gap: 2.5 }}>
+          <Box sx={{ display: 'grid', gap: 2 }}>
             <TextField
               label="Footer message"
               error={Boolean(errors.billing?.footerMessage)}
@@ -168,7 +168,7 @@ export function BillingPrintSettings({ settings }) {
             <TextField
               label="Terms (optional)"
               multiline
-              minRows={2}
+              rows={2}
               error={Boolean(errors.billing?.terms)}
               helperText={errors.billing?.terms?.message}
               {...register('billing.terms')}
@@ -200,9 +200,6 @@ export function BillingPrintSettings({ settings }) {
             helperText={errors.print?.signatureLabel?.message}
             {...register('print.signatureLabel')}
           />
-          <Alert severity="info" variant="outlined" sx={{ mt: 2.5 }}>
-            GST is added only on bills where it is switched on (CGST + SGST).
-          </Alert>
         </Card>
       </Box>
       <SaveBar show={isDirty} saving={save.isPending} onDiscard={() => reset(toForm(settings))} />

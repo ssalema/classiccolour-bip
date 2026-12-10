@@ -92,6 +92,12 @@ const billSchema = new mongoose.Schema(
     deletedAt: { type: Date, default: null },
     deletedBy: { type: ObjectId, ref: 'User', default: null },
     deletedByName: { type: String, default: '' },
+    // Retained as a completed sale: deleted with its payments left as they were. deletedAt stays null,
+    // so the TTL purge never removes it and statements keep adding up. Active lists filter on
+    // retainedAt: null. It sits in the recycle bin (restorable) for BILL_RETENTION_DAYS or until
+    // binClearedAt, then stays hidden for good. deletedBy / deletedByName say who removed it.
+    retainedAt: { type: Date, default: null },
+    binClearedAt: { type: Date, default: null },
 
     ...actorFields,
     history: { type: [historySchema], default: [] },
@@ -114,6 +120,7 @@ billSchema.index({ 'items.product': 1, date: -1 });
 billSchema.index({ 'deliveryPerson.name': 1 });
 // Recycle bin listing, newest deletion first.
 billSchema.index({ deletedAt: -1, _id: -1 });
+billSchema.index({ retainedAt: -1, _id: -1 }, { partialFilterExpression: { retainedAt: { $type: 'date' } } });
 // MongoDB purges binned bills on its own; documents with deletedAt: null never expire.
 billSchema.index({ deletedAt: 1 }, { expireAfterSeconds: BILL_RETENTION_DAYS * 24 * 60 * 60, name: 'deletedAt_ttl' });
 

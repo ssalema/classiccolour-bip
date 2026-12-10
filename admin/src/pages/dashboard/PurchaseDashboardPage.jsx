@@ -164,7 +164,7 @@ export default function PurchaseDashboardPage() {
             years.length ? (
               <BarChart title="Yearly purchases" points={years} height={240} series={[{ key: 'amount', label: 'Purchased', color: 'chart.bar' }, { key: 'paid', label: 'Paid', color: 'chart.bar2' }]} />
             ) : (
-              <Typography variant="body2" color="text.secondary" sx={{ py: 6, textAlign: 'center' }}>No purchases yet</Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>No purchases yet</Typography>
             )
           }
           rows={years}

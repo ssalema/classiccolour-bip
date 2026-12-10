@@ -12,7 +12,7 @@ export function PageHeader({ title, subtitle, breadcrumbs, actions }) {
         alignItems: { xs: 'stretch', sm: 'flex-end' },
         justifyContent: 'space-between',
         gap: 2,
-        mb: 3,
+        mb: { xs: 2, sm: 2.5 },
       }}
     >
       <Box sx={{ minWidth: 0 }}>

@@ -158,7 +158,7 @@ export default function PurchasesPage() {
         minWidth={canManage ? 1180 : 1080}
         toolbar={
           <ListToolbar>
-            <SearchField value={list.search} onSearch={list.setSearch} placeholder="Purchase no., invoice no., company or product" sx={{ maxWidth: { md: 380 } }} />
+            <SearchField value={list.search} onSearch={list.setSearch} placeholder="Purchase no., invoice no., company or product" sx={{ maxWidth: { md: 350 } }} />
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', flex: { md: '0 1 520px' } }}>
               <CompanyFilter value={company} onChange={setCompany} />
               <TextField select size="small" label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 160, flex: 1 }}>

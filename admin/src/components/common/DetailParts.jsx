@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Box, Dialog, DialogContent, DialogTitle, Skeleton, TextField, Typography } from '@mui/material';
+import { Box, Dialog, DialogContent, DialogTitle, Skeleton, Typography } from '@mui/material';
 import { DialogCloseButton } from './DialogCloseButton';
+import { NOTE_MAX, NoteField } from './NoteField';
 import { DialogFooter } from './DialogFooter';
 import { InfoTip } from './InfoTip';
 
@@ -36,7 +37,7 @@ export function Stat({ label, value, loading, tone }) {
 
 /** Asks for a reason (e.g. void). `onConfirm(reason)` returns a promise; closes when it resolves. */
 export function ReasonDialog({ open, onClose, title, message, label = 'Reason', confirmLabel = 'Confirm', tone = 'error', onConfirm, children }) {
-  const schema = z.object({ reason: z.string().trim().min(3, 'Enter at least 3 characters').max(300, 'Too long') });
+  const schema = z.object({ reason: z.string().trim().min(3, 'Enter at least 3 characters').max(NOTE_MAX, 'Too long') });
   const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm({ resolver: zodResolver(schema), defaultValues: { reason: '' } });
   const wasOpen = useRef(false);
   useEffect(() => {
@@ -60,7 +61,7 @@ export function ReasonDialog({ open, onClose, title, message, label = 'Reason', 
       <DialogContent sx={{ display: 'grid', gap: 2, pt: '4px !important' }}>
         {message && <Typography color="text.secondary">{message}</Typography>}
         {children}
-        <TextField label={label} autoFocus multiline minRows={2} {...register('reason')} error={Boolean(errors.reason)} helperText={errors.reason?.message} />
+        <NoteField label={label} autoFocus field={register('reason')} error={errors.reason} />
       </DialogContent>
       <DialogFooter submit confirmLabel={confirmLabel} color={tone} loading={isSubmitting} />
     </Dialog>

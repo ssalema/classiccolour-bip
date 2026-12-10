@@ -10,6 +10,8 @@ import { idParamSchema } from '../../utils/validators.js';
 import { actorContext } from '../../services/audit.js';
 import {
   adjustStockSchema,
+  bulkCreateSchema,
+  bulkPreviewSchema,
   createProductSchema,
   historyQuery,
   listProductsQuery,
@@ -59,6 +61,27 @@ router.post(
   asyncHandler(async (req, res) => {
     const data = await service.createProduct(req.body, actorContext(req));
     sendSuccess(res, { statusCode: 201, message: `${data.name} added`, data });
+  }),
+);
+
+// Bulk upload from a sheet: check the names first, then add the rows that can be added.
+router.post(
+  '/bulk/preview',
+  canManage,
+  validate({ body: bulkPreviewSchema }),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, { data: await service.previewBulkProducts(req.body.names) });
+  }),
+);
+
+router.post(
+  '/bulk',
+  canManage,
+  validate({ body: bulkCreateSchema }),
+  asyncHandler(async (req, res) => {
+    const data = await service.bulkCreateProducts(req.body.items, actorContext(req));
+    const message = data.created ? `${data.created} product${data.created === 1 ? '' : 's'} added` : 'No products were added';
+    sendSuccess(res, { statusCode: data.created ? 201 : 200, message, data });
   }),
 );
 

@@ -151,7 +151,7 @@ export default function BillsPage() {
         minWidth={960}
         toolbar={
           <ListToolbar>
-            <SearchField value={params.search} onSearch={params.setSearch} placeholder="Bill no., customer or contact" sx={{ maxWidth: { md: 380 } }} />
+            <SearchField value={params.search} onSearch={params.setSearch} placeholder="Bill no., customer or contact" sx={{ maxWidth: { md: 350 } }} />
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
               <TextField select size="small" label="Status" value={status} onChange={(e) => params.setFilter({ status: e.target.value })} sx={{ minWidth: 160, flex: 1 }}>
                 {BILL_STATUS_FILTERS.map((opt) => <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>)}
