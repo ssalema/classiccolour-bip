@@ -84,8 +84,8 @@ export function Sidebar({ onNavigate }) {
   return (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', bgcolor: brand.dark, color: onBrand.text }}>
       <Box sx={{ px: 2.5, pt: 2.5, pb: 1.5 }}>
-        <Box sx={{ bgcolor: 'common.white', borderRadius: radius.lg, px: 1.25, py: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 64 }}>
-          <BrandLogo height={52} sx={{ transform: 'scale(1.2)' }} />
+        <Box sx={{ bgcolor: 'common.white', borderRadius: radius.lg, px: 0, py: 0.5, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 64, overflow: 'hidden' }}>
+          <BrandLogo height={64} sx={{ width: '100%' }} />
         </Box>
       </Box>
 

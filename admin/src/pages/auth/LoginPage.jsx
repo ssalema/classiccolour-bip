@@ -155,8 +155,22 @@ export default function LoginPage() {
           minWidth: 0,
         }}
       >
-        <Box sx={{ bgcolor: 'common.white', borderRadius: radius.xl, px: 2, py: 1.25, alignSelf: 'flex-start' }}>
-          <BrandLogo height={64} sx={{ maxWidth: 380, transform: 'scale(1.2)' }} />
+        <Box
+          sx={{
+            bgcolor: 'common.white',
+            borderRadius: radius.xl,
+            px: 0,
+            py: 0.5,
+            alignSelf: 'flex-start',
+            width: 330,
+            height: 84,
+            maxWidth: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <BrandLogo height={72} sx={{ width: '100%' }} />
         </Box>
 
         <Box sx={{ maxWidth: 480, minWidth: 0 }}>
@@ -192,16 +206,19 @@ export default function LoginPage() {
           <Box
             sx={{
               display: { xs: 'flex', md: 'none' },
+              alignItems: 'center',
               justifyContent: 'center',
               bgcolor: 'common.white',
               borderRadius: radius.xl,
-              px: 1.5,
-              py: 1,
+              px: 0,
+              py: 0.5,
               mb: 3,
+              width: 247,
+              height: 64,
               maxWidth: '85%',
             }}
           >
-            <BrandLogo height={48} sx={{ maxWidth: '100%', transform: 'scale(1.2)' }} />
+            <BrandLogo height={52} sx={{ width: '100%' }} />
           </Box>
 
           <Box
