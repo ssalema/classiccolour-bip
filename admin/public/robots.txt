@@ -1,3 +1,15 @@
+# Private admin panel. Every page and file carries "noindex" (meta tag + X-Robots-Tag header).
+# Search engines must be ALLOWED to fetch pages, or they never see that noindex and can still
+# list the bare URL if it is linked somewhere. Allowed here, they drop it from results entirely.
+User-agent: Googlebot
+User-agent: Bingbot
+User-agent: DuckDuckBot
+User-agent: Slurp
+User-agent: YandexBot
+User-agent: Baiduspider
+User-agent: Applebot
+Allow: /
+
 # Link-preview bots may read the page head so shared links show a card.
 User-agent: facebookexternalhit
 User-agent: Facebot
@@ -9,6 +21,6 @@ User-agent: Slackbot-LinkExpanding
 User-agent: Discordbot
 Allow: /
 
-# Everyone else (search engines) stays out.
+# Everyone else (AI scrapers, archivers, SEO tools, unknown bots) stays out.
 User-agent: *
 Disallow: /

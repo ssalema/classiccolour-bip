@@ -1,6 +1,7 @@
-# Netlify / Cloudflare Pages headers. Private admin panel: never indexed.
+# Netlify / Cloudflare Pages only. On Render these are NOT applied: add them in the Render dashboard
+# (static site -> Settings -> Headers). Private admin panel: never indexed.
 /*
-  X-Robots-Tag: noindex, nofollow
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex
   X-Content-Type-Options: nosniff
   X-Frame-Options: SAMEORIGIN
   Referrer-Policy: strict-origin-when-cross-origin

@@ -49,7 +49,7 @@ export function createApp() {
 
   // Private internal API: keep every response out of search results.
   app.use((_req, res, next) => {
-    res.set('X-Robots-Tag', 'noindex, nofollow');
+    res.set('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, noimageindex');
     next();
   });
 

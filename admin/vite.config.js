@@ -90,7 +90,7 @@ const preloadFonts = () => ({
 
 /** Same headers as public/_headers, for the dev and preview servers. */
 const securityHeaders = {
-  'X-Robots-Tag': 'noindex, nofollow',
+  'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet, noimageindex',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'SAMEORIGIN',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
