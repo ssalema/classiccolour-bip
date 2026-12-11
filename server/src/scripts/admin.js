@@ -9,7 +9,7 @@ import { User } from '../models/User.js';
 import { RefreshToken } from '../models/RefreshToken.js';
 import { clearAccountLoginLimit } from '../middlewares/rateLimiters.js';
 import { weaknessOf } from '../utils/weakPassword.js';
-import { email as emailRule, fullName as fullNameRule, password as passwordRule, username as usernameRule } from '../modules/auth/auth.validation.js';
+import { email as emailRule, password as passwordRule, username as usernameRule } from '../modules/auth/auth.validation.js';
 
 const [command, usernameArg] = process.argv.slice(2);
 
@@ -77,12 +77,6 @@ async function readEmail() {
   return check(emailRule, await ask('Email (used to sign in): '));
 }
 
-async function readFullName() {
-  if (process.env.ADMIN_FULLNAME !== undefined) return check(fullNameRule, process.env.ADMIN_FULLNAME);
-  if (!process.stdin.isTTY) return '';
-  return check(fullNameRule, await ask('Full name (shown on bills, optional): '));
-}
-
 async function createOwner() {
   const count = await User.countDocuments();
   if (count) {
@@ -93,7 +87,7 @@ async function createOwner() {
   }
   const email = await readEmail();
   const username = await readUsername('owner');
-  const fullName = await readFullName();
+  const fullName = username; // shown on bills; editable later from Settings → Users
   const password = await readPassword(username, { email, name: fullName });
   try {
     await User.create({ username, email, fullName, password });
