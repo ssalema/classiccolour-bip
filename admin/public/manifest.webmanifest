@@ -4,7 +4,6 @@
   "dir": "ltr",
   "name": "Classic Colour - ERP",
   "short_name": "Classic Colour - ERP",
-  "description": "Billing, purchases and stock for Classic Colour.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
